@@ -2,7 +2,7 @@
 
 A people-search and networking engine: given a person or a description of the kind of person you
 want, return a **structured, per-field cited** result, over public sources, with **no stored
-database of people**.
+database of people**: only a local cache of raw provider responses that expires.
 
 All phases of [`docs/roadmap.md`](docs/roadmap.md) are implemented: the product-safe core, all
 nine core sources, identity resolution, both planners, the `people-core` MCP server, the
@@ -82,7 +82,9 @@ claude mcp add-json people-core -s user \
 ```
 
 Restart the session after registering. The raw-response cache lives at
-`~/.cache/people-finder/http_cache.sqlite` (override with `PEOPLE_FINDER_CACHE`).
+`~/.cache/people-finder/http_cache.sqlite` (override with `PEOPLE_FINDER_CACHE`),
+readable only by you. Entries expire after 6 hours to 7 days and are deleted a week after that, the
+next time the tool runs. Delete the file to clear everything now.
 
 Every phase gate: `uv run ruff check . && uv run mypy && uv run pytest`. Tests use recorded or
 spec-shaped fixtures under `tests/fixtures/` and need no network.

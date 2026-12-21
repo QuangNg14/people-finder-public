@@ -23,6 +23,9 @@ CREATE INDEX IF NOT EXISTS idx_http_cache_source_time ON http_cache(source, fetc
 TTL_PROFILE = 24 * 3600
 TTL_SEARCH = 6 * 3600
 TTL_IMMUTABLE = 7 * 24 * 3600
+# How long an expired entry stays available as the 429 fallback before it is deleted.
+STALE_GRACE = 7 * 24 * 3600
+PURGE_INTERVAL = 3600
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,11 +42,17 @@ class CacheEntry:
 class Cache:
     def __init__(self, path: Path | str = ":memory:") -> None:
         if isinstance(path, Path):
-            path.parent.mkdir(parents=True, exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            # Responses describe real people, so other local users must not read them.
+            path.touch(mode=0o600)
+            path.chmod(0o600)
         self._conn = sqlite3.connect(str(path), check_same_thread=False)
         self._lock = threading.Lock()
         with self._lock:
+            self._conn.execute("PRAGMA secure_delete = ON")
             self._conn.executescript(SCHEMA)
+        self._last_purge = 0.0
+        self._purge_if_due()
 
     def get(self, key: str, *, allow_stale: bool = False) -> CacheEntry | None:
         with self._lock:
@@ -67,8 +76,17 @@ class Cache:
                 (key, source, body, int(time.time()), ttl_seconds, status),
             )
             self._conn.commit()
+        self._purge_if_due()
 
-    def purge_expired(self, grace_seconds: int = 7 * 24 * 3600) -> int:
+    def _purge_if_due(self) -> None:
+        # Also runs from put(), because the MCP server can stay up for weeks.
+        now = time.monotonic()
+        if self._last_purge and now - self._last_purge < PURGE_INTERVAL:
+            return
+        self._last_purge = now
+        self.purge_expired()
+
+    def purge_expired(self, grace_seconds: int = STALE_GRACE) -> int:
         """Delete entries expired for longer than the grace window kept for 429 fallback."""
         with self._lock:
             cur = self._conn.execute(

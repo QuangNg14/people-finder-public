@@ -47,7 +47,8 @@ def _text(value: str) -> str:
     flat = " ".join(value.split())
     for ch in ("\\", "[", "]", "|", "*", "_", "`"):
         flat = flat.replace(ch, "\\" + ch)
-    return flat
+    # Names and titles are third-party text; raw HTML in them would run in some viewers.
+    return flat.replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _destination(url: str) -> str:
@@ -59,6 +60,8 @@ def _destination(url: str) -> str:
 
 
 def _link(label: str, url: str) -> str:
+    if not url.startswith(("https://", "http://")):
+        return _text(label)
     return f"[{_text(label)}](<{_destination(url)}>)"
 
 
