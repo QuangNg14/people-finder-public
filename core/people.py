@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import combinations
 from typing import Any, Literal
 
@@ -166,9 +166,12 @@ class _Fact:
     country: str = ""
     start: int | None = None
     end: int | None = None
+    outdated: bool = False  # no end date, but a newer open-ended entry is in another city
 
     @property
     def current(self) -> bool:
+        if self.outdated:
+            return False
         if self.kind == "affiliation":
             return self.end is not None and self.end >= utcnow().year - RECENT_YEARS
         return self.kind == "place" or (self.kind == "employment" and self.end is None)
@@ -181,6 +184,30 @@ class _Fact:
         if self.start or self.end:
             years = f"{self.start or '?'} to {self.end or 'now or unstated'}"
         return ", ".join(p for p in (self.text, self.org, place, years) if p)
+
+
+def _past(f: _Fact) -> str:
+    return "May be out of date, a newer entry is elsewhere" if f.outdated else "In the past"
+
+
+def _flag_outdated(facts: list[_Fact]) -> list[_Fact]:
+    """People often leave old jobs without an end date; the newest open entry wins."""
+    ongoing = [f for f in facts if f.kind in ("education", "employment") and f.end is None]
+
+    def outdated(f: _Fact) -> bool:
+        return (
+            f.kind == "employment"
+            and f.start is not None
+            and any(
+                (n.start or 0) > (f.start or 0)
+                and n.city
+                and f.city
+                and fold(n.city) != fold(f.city)
+                for n in ongoing
+            )
+        )
+
+    return [replace(f, outdated=True) if f in ongoing and outdated(f) else f for f in facts]
 
 
 def _split_place(place: str | None) -> tuple[str, str]:
@@ -300,7 +327,7 @@ def _employer(facts: list[_Fact], c: Criteria) -> Match:
         if f.current:
             return Match("employer", "met", str(f), f.url)
     for f in at:
-        return Match("employer", "partial", f"In the past: {f}", f.url)
+        return Match("employer", "partial", f"{_past(f)}: {f}", f.url)
     now = next((f for f in jobs if f.current and f.kind == "employment"), None)
     if now:
         return Match("employer", "mismatch", f"Listed elsewhere: {now}", now.url)
@@ -328,7 +355,7 @@ def _location(facts: list[_Fact], c: Criteria) -> Match:
             return Match("location", "met", str(f), f.url)
         if verdicts & {"met", "partial"} and best is None:
             where = "there" if "met" in verdicts else "elsewhere in the state"
-            note = f"Now {where}" if f.current else f"In the past, {where}"
+            note = f"Now {where}" if f.current else f"{_past(f)}, {where}"
             best = Match("location", "partial", f"{note}: {f}", f.url)
     if best:
         return best
@@ -387,7 +414,7 @@ _JUDGES: dict[str, Callable[[list[_Fact], Criteria], Match]] = {
 
 
 def judge(entity: Entity, c: Criteria) -> Person:
-    facts = [f for h in entity.hits for f in _facts(h)]
+    facts = _flag_outdated([f for h in entity.hits for f in _facts(h)])
     return Person(entity, [_JUDGES[name](facts, c) for name in c.names()])
 
 

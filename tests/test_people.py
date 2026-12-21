@@ -150,6 +150,21 @@ def test_location(place: dict[str, Any], want: str, status: str) -> None:
     assert _verdict(c, employment=[_job("Acme", **place)])["location"].status == status
 
 
+def test_an_undated_job_is_not_current_once_a_newer_entry_is_elsewhere() -> None:
+    c = Criteria(employers=("Acme",), locations=("New York",))
+    old = _job("Acme", city="New York", region="NY", start=2013)
+    school = _job("Quinnipiac University", "MD", city="North Haven", region="CT", start=2015)
+    moved = _verdict(c, employment=[old], education=[school])
+    for name in ("employer", "location"):
+        assert moved[name].status == "partial", moved[name]
+        assert moved[name].evidence.startswith("May be out of date"), moved[name]
+
+    second_job = _job("Beta", city="New York", region="NY", start=2015)
+    assert _verdict(c, employment=[old, second_job])["employer"].status == "met"
+    finished = {**school, "end": 2019}  # a visit that ended says nothing about the older job
+    assert _verdict(c, employment=[old], education=[finished])["location"].status == "met"
+
+
 def test_plan_starts_with_everything_then_relaxes() -> None:
     levels = plan_registry(EXAMPLE)
     assert len(levels[0]) == 1 and levels[0][0].count(" AND ") == 4
