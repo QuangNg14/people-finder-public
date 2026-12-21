@@ -490,11 +490,13 @@ def _search_openalex(src: OpenAlex, c: Criteria) -> tuple[list[Hit], list[Search
 
 
 def web_queries(c: Criteria) -> list[str]:
-    """Plain-language queries for semantic people search, most specific first."""
+    """Plain-language queries for semantic people search, most specific first.
+
+    Background is left out: a semantic search for it would match names. It is judged afterwards.
+    """
     degree = {"phd": "PhD", "masters": "master's degree", "bachelors": "bachelor's degree"}
     study = " in ".join(x for x in (degree.get(c.degree or "", ""), *c.fields[:1]) if x)
     parts = {
-        "background": c.backgrounds[0] if c.backgrounds else "",
         "degree": study,
         "school": f"studied at {c.schools[0]}" if c.schools else "",
         "employer": f"works at {c.employers[0]}" if c.employers else "",
@@ -502,8 +504,10 @@ def web_queries(c: Criteria) -> list[str]:
         "keyword": c.keywords[0] if c.keywords else "",
     }
     present = {k: v for k, v in parts.items() if v}
+    if not present:
+        return []
     queries = [", ".join(present.values())]
-    for drop in ("employer", "location", "background"):
+    for drop in ("employer", "location"):
         if drop in present and len(present) > 1:
             queries.append(", ".join(v for k, v in present.items() if k != drop))
     return queries[:MAX_EXA_QUERIES]

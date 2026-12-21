@@ -137,6 +137,25 @@ def find_people_json(
     }
 
 
+def people_brief(result: dict[str, Any]) -> str:
+    """The find_people result as short text: one block per person, then what was covered."""
+    lines = [
+        f"{result['matches_every_criterion']} meet every criterion; {len(result['people'])} shown; "
+        f"{result['candidates_not_shown']} more not shown"
+    ]
+    for p in result["people"]:
+        lines.append(f"\n{p['name']} ({p['met']}/{p['of']}) {' '.join(p['links'][:3])}")
+        for m in p["criteria"]:
+            if m["status"] != "unknown":
+                lines.append(f"  {m['criterion']}: {m['status']} | {m['evidence'][:160]}")
+    lines.append("\nCoverage (source, query, exist, read, note):")
+    lines += [
+        f"  {s['source']} | {s['query']} | {s['found']} | {s['read']} | {s['note']}"
+        for s in result["coverage"]
+    ]
+    return "\n".join(lines)
+
+
 def find_handle_json(
     person: str, platform: str | None = None, org: str | None = None
 ) -> dict[str, Any]:

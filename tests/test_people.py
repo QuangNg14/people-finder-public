@@ -6,6 +6,7 @@ import httpx
 import pytest
 import respx
 
+from core.__main__ import main
 from core.models import Entity, Hit
 from core.models import SourceName as S
 from core.people import (
@@ -155,7 +156,12 @@ def test_plan_starts_with_everything_then_relaxes() -> None:
     assert len(levels[1]) == 5
     assert sum(len(level) for level in levels) <= MAX_REGISTRY_QUERIES
     assert plan_registry(Criteria(degree="phd")) == []  # a level alone would match everyone
-    assert len(web_queries(EXAMPLE)) == 4
+
+
+def test_profile_searches_never_name_a_background() -> None:
+    queries = web_queries(EXAMPLE)
+    assert len(queries) == 3 and not any("vietnam" in q.lower() for q in queries)
+    assert web_queries(Criteria(backgrounds=("Vietnamese",))) == []
 
 
 def test_user_values_cannot_add_query_operators() -> None:
@@ -179,6 +185,15 @@ def test_people_cut_by_the_limit_are_counted() -> None:
         _mock_orcid(router, ["0000-0000-0000-0001", "0000-0000-0000-0002"])
         r = find_people(Criteria(schools=("Rice University",), degree="phd"), limit=1)
     assert len(r.people) == 1 and r.not_shown == 1
+
+
+def test_brief_output_keeps_links_and_coverage(capsys: pytest.CaptureFixture[str]) -> None:
+    with respx.mock(assert_all_called=False) as router:
+        _mock_orcid(router, ["0000-0000-0000-0001"])
+        assert main(["people", "--school", "Rice University", "--degree", "phd", "--brief"]) == 0
+    out = capsys.readouterr().out
+    assert "1 meet every criterion" in out and URL in out and "school: met" in out
+    assert "exa |" in out and "missing_key" in out
 
 
 def test_registry_outage_is_reported_not_hidden() -> None:
