@@ -1,0 +1,12 @@
+{"person": {"name": {"given-names": {"value": "Mai"}, "family-name": {"value": "Example"}, "credit-name": null},
+  "biography": {"content": "I am a Vietnamese American psychologist who studies teams."},
+  "emails": {"email": [{"email": "private@example.org"}]},
+  "keywords": {"keyword": [{"content": "team performance"}]},
+  "researcher-urls": {"researcher-url": [{"url": {"value": "https://mai.example.org"}}]}},
+ "activities-summary": {
+  "educations": {"affiliation-group": [{"summaries": [{"education-summary": {"role-title": "PhD", "department-name": "Psychological Sciences",
+    "organization": {"name": "William Marsh Rice University", "address": {"city": "Houston", "region": "TX", "country": "US"}},
+    "start-date": {"year": {"value": "2012"}}, "end-date": {"year": {"value": "2017"}}}}]}]},
+  "employments": {"affiliation-group": [{"summaries": [{"employment-summary": {"role-title": "Research Scientist", "department-name": null,
+    "organization": {"name": "Acme Labs (United States)", "address": {"city": "New York", "region": "NY", "country": "US"}},
+    "start-date": {"year": {"value": "2018"}}, "end-date": null}}]}]}}}

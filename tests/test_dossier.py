@@ -3,7 +3,7 @@ from __future__ import annotations
 import httpx
 import respx
 
-from core.dossier import build_dossier, claims_from_entity, dossier
+from core.dossier import DOSSIER_SOURCES, build_dossier, claims_from_entity, dossier
 from core.models import SourceName as S
 from core.resolve import resolve_identity
 from tests.conftest import load
@@ -73,7 +73,7 @@ def test_dossier_with_no_results_is_empty_not_guessed() -> None:
         d = dossier("Nobody Atall")
     assert d.claims == []
     assert d.entity.display_name == "Nobody Atall"
-    assert set(d.unavailable) == set(S)
+    assert set(d.unavailable) == set(DOSSIER_SOURCES)
 
 
 def test_competing_values_are_both_kept_with_their_sources() -> None:

@@ -28,6 +28,7 @@ RATE_LIMITS: dict[str, tuple[int, float]] = {
     "itunes": (15, 10.0),
     "gdelt": (1, 5.0),
     "semantic_scholar": (1, 1.0),
+    "orcid": (10, 1.0),
 }
 
 

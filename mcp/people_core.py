@@ -1,4 +1,4 @@
-"""people-core MCP server: discover, dossier, find_handle, list_sources. Official APIs only.
+"""people-core MCP server: cited people search over official APIs only.
 
 Register (servers load at session startup, so restart after registering; on Windows use forward
 slashes in the path):
@@ -9,7 +9,7 @@ slashes in the path):
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastmcp import FastMCP
 
@@ -17,6 +17,7 @@ from core.api import (
     discover_json,
     dossier_json,
     find_handle_json,
+    find_people_json,
     footprint_page_text,
     list_sources_json,
     whats_new_json,
@@ -50,6 +51,28 @@ def discover(
 ) -> dict[str, Any]:
     """Ranked candidate people matching a natural-language description, each with evidence."""
     return discover_json(description, location, org, limit)
+
+
+@server.tool
+def find_people(
+    schools: list[str] | None = None,
+    degree: Literal["phd", "masters", "bachelors"] | None = None,
+    fields: list[str] | None = None,
+    employers: list[str] | None = None,
+    locations: list[str] | None = None,
+    backgrounds: list[str] | None = None,
+    keywords: list[str] | None = None,
+    limit: int = 30,
+) -> dict[str, Any]:
+    """People matching several criteria at once, with cited evidence for each criterion.
+
+    Use this when a request combines school, degree, employer, place, or background. Each list
+    holds alternatives for one criterion, so add synonyms: employers=["Meta", "Facebook"],
+    backgrounds=["Vietnamese", "Vietnam"]. `coverage` says what was searched and how much was read.
+    """
+    return find_people_json(
+        schools, degree, fields, employers, locations, backgrounds, keywords, limit
+    )
 
 
 @server.tool

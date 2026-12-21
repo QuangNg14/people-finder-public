@@ -31,6 +31,7 @@ def test_mcp_server_exposes_exactly_the_core_tools() -> None:
         "discover",
         "dossier",
         "find_handle",
+        "find_people",
         "footprint_page",
         "list_sources",
         "whats_new",
@@ -43,7 +44,7 @@ def test_list_sources_reports_key_presence(monkeypatch: Any) -> None:
     assert by_name["youtube"]["key_present"] is True and by_name["youtube"]["available"] is True
     assert by_name["exa"]["key_present"] is False and by_name["exa"]["available"] is False
     assert by_name["itunes"]["requires_key"] is False and by_name["itunes"]["key_present"] is None
-    assert len(by_name) == 9
+    assert len(by_name) == 10
 
 
 def _mock_github(router: respx.MockRouter) -> None:

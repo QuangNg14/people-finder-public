@@ -43,6 +43,8 @@ cp .env.example .env            # fill in the keys you have; every source degrad
 uv run python -m core sources   # which sources are available right now
 uv run python -m core dossier "Geoffrey Hinton" --org "University of Toronto"
 uv run python -m core discover "developer tooling founders" --location Vietnam
+uv run python -m core people --school "Rice University" --degree phd --field psychology \
+  --location "New York" --background Vietnamese --background Vietnam   # several traits at once
 uv run python -m core handle torvalds --platform github
 uv run python -m core page torvalds                      # Markdown page to stdout
 uv run python -m core page torvalds --out torvalds.md    # explicit local export
@@ -53,6 +55,14 @@ uv run python -m core whats-new --since 2026-09-01 --watchlist watchlist.toml
 `dossier`, `discover`, `handle`, `whats-new` and `sources` print JSON; `page` prints Markdown. Each
 claim carries `source_url`; `footer` names every source that was unavailable or empty, and
 `other_people_with_this_name` lists same-name people that were deliberately not merged.
+
+`people` judges each person trait by trait (`met`, `partial`, `mismatch`, `unknown`), links the page
+behind every verdict, and reports in `coverage` how many records exist and how many were read. It
+runs keyless on ORCID and OpenAlex, which cover mostly researchers; `EXA_API_KEY` adds everyone
+else. Background is matched only on what people publish about themselves, never on names. The ORCID
+public API is licensed for non-commercial use only, so a paid product needs ORCID membership or a
+different source. `.claude/agents/people-finder.md` is a Claude Code agent that adds web search:
+run `claude --agent people-finder` here and ask in plain language.
 
 `whats-new` splits results into `published` (the provider gives a publication date on or after
 `--since`) and `newly_observed` (GDELT observation dates, or no usable date). Items with

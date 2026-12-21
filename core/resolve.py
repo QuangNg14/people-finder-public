@@ -31,6 +31,7 @@ SOURCE_WEIGHT: dict[SourceName, float] = {
     SourceName.EXA: 1.0,
     SourceName.GITHUB: 0.8,
     SourceName.OPENALEX: 0.8,
+    SourceName.ORCID: 0.8,
     SourceName.SEMANTIC_SCHOLAR: 0.7,
     SourceName.YOUTUBE: 0.6,
     SourceName.PODCAST_INDEX: 0.5,
