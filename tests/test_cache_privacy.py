@@ -61,6 +61,13 @@ def test_contact_fields_are_dropped_before_caching(http: HttpClient) -> None:
 
 
 @respx.mock
+def test_a_cut_off_emoji_does_not_break_dropping_contact_fields(http: HttpClient) -> None:
+    body = b'{"email": "ann@example.com", "bio": "hi \\ud83d"}'
+    respx.get(URL).mock(return_value=httpx.Response(200, content=body))
+    assert http.get("demo", URL).json() == {"bio": "hi \ud83d"}
+
+
+@respx.mock
 def test_retry_after_is_honored_and_long_waits_give_up() -> None:
     sleeps: list[float] = []
     client = HttpClient(Cache(), backoff_base=0.5, rate_limits={}, sleep=sleeps.append)

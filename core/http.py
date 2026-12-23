@@ -82,7 +82,7 @@ def _without_contact_fields(body: bytes) -> bytes:
         data = json.loads(body)
     except ValueError:
         return body
-    return json.dumps(scrub(data), ensure_ascii=False).encode("utf-8")
+    return json.dumps(scrub(data)).encode("utf-8")
 
 
 def _retry_after(resp: httpx.Response) -> float | None:
