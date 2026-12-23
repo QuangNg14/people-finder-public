@@ -257,7 +257,7 @@ CREATE TABLE IF NOT EXISTS http_cache (
 CREATE INDEX IF NOT EXISTS idx_http_cache_source_time ON http_cache(source, fetched_at);
 ```
 
-No person table, no entity table, no dossier table. Person-shaped data exists only in memory for the duration of a query. TTLs: 24h for profile and metadata endpoints, 6h for news and search endpoints, 7d for immutable things like an ORCID record or a published paper.
+No person table, no entity table, no dossier table. Person-shaped data exists only in memory for the duration of a query. TTLs: 24h for profile and metadata endpoints, 6h for news and search endpoints, 7d for immutable things like an ORCID record or a published paper. Entries are deleted 7 days after they expire, on startup and hourly while running. Email and phone fields are dropped before a response is cached.
 
 The cache is also the quota-protection mechanism: a 429 with a warm cache entry serves from cache, logs the skip, and flags it in the output footer.
 

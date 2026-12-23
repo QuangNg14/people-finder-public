@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from typing import Any
+from urllib.parse import quote
 
 from core.cache import TTL_PROFILE
 from core.http import SourceError
@@ -115,7 +116,7 @@ class GitHub(BaseSource):
         try:
             data = self.http.get(
                 self.name,
-                f"{API}/orgs/{slug}/members",
+                f"{API}/orgs/{quote(slug, safe='')}/members",
                 params={"per_page": 100},
                 headers=self._headers(),
                 ttl=TTL_PROFILE,
@@ -126,7 +127,10 @@ class GitHub(BaseSource):
 
     def _profile(self, login: str, provenance: str) -> Hit | None:
         u = self.http.get(
-            self.name, f"{API}/users/{login}", headers=self._headers(), ttl=TTL_PROFILE
+            self.name,
+            f"{API}/users/{quote(login, safe='')}",
+            headers=self._headers(),
+            ttl=TTL_PROFILE,
         ).json()
         if not u.get("html_url"):
             return None
@@ -160,7 +164,7 @@ class GitHub(BaseSource):
         handle = login.strip().lstrip("@")
         data = self.http.get(
             self.name,
-            f"{API}/users/{handle}/repos",
+            f"{API}/users/{quote(handle, safe='')}/repos",
             params={"sort": "created", "direction": "desc", "per_page": min(limit, 100)},
             headers=self._headers(),
         ).json()
@@ -197,7 +201,7 @@ class GitHub(BaseSource):
         handle = login.strip().lstrip("@")
         repos = self.http.get(
             self.name,
-            f"{API}/users/{handle}/repos",
+            f"{API}/users/{quote(handle, safe='')}/repos",
             params={"sort": "pushed", "direction": "desc", "per_page": min(repo_limit, 30)},
             headers=self._headers(),
         ).json()
