@@ -20,7 +20,7 @@ from typing import Any, Literal
 
 from core.http import SourceError
 from core.models import Entity, Hit, SourceName, SourceQuery, utcnow
-from core.resolve import fold, orgs_overlap, resolve_identity
+from core.resolve import fold, org_named, orgs_overlap, resolve_identity
 from core.sources import SOURCES
 from core.sources.base import BaseSource
 from core.sources.openalex import OpenAlex
@@ -36,6 +36,7 @@ ROWS_PER_QUERY = 200
 MAX_OPENALEX_EMPLOYERS = 4
 MAX_EXA_QUERIES = 4
 RECORD_WORKERS = 8
+MAX_FAILED_RECORDS = 10  # a registry failing this often is down or limiting us: stop asking
 RECENT_YEARS = 2  # a paper affiliation this fresh is treated as current
 LONGEST_DEGREE_YEARS = 7  # an open-ended degree older than this is assumed finished
 
@@ -44,7 +45,7 @@ _LEVELS: dict[Level, re.Pattern[str]] = {
     "masters": re.compile(r"\b(masters?|m ?s|m ?sc|m ?a|m ?eng|m ?b ?a|m ?phil)\b"),
     "bachelors": re.compile(r"\b(bachelors?|b ?s|b ?sc|b ?a|b ?eng|undergraduate)\b"),
 }
-_POSTDOC = re.compile(r"\bpost ?doc")
+_NOT_A_DEGREE = re.compile(r"\b(post|pre) ?doc")
 _STUDENT = re.compile(r"\b(student|candidate)\b")
 
 US_STATES = {
@@ -60,7 +61,15 @@ US_STATES = {
     "texas": "tx", "utah": "ut", "vermont": "vt", "virginia": "va", "washington": "wa",
     "west virginia": "wv", "wisconsin": "wi", "wyoming": "wy",
 }  # fmt: skip
+STATE_NAMES = {code: name for name, code in US_STATES.items()}
 CITY_AND_STATE = frozenset({"new york", "washington"})
+NYC_BOROUGHS = frozenset({"brooklyn", "bronx", "manhattan", "queens", "staten island"})
+PLACE_ALIASES = {
+    "usa": "united states", "united states of america": "united states", "uk": "united kingdom",
+    "viet nam": "vietnam", "ha noi": "hanoi", "danang": "da nang", "nyc": "new york",
+    "new york city": "new york", "ho chi minh city": "ho chi minh", "saigon": "ho chi minh",
+    "hcmc": "ho chi minh", "tp ho chi minh": "ho chi minh",
+}  # fmt: skip
 COUNTRIES = {
     "us": "united states", "vn": "vietnam", "cn": "china", "in": "india", "kr": "south korea",
     "jp": "japan", "tw": "taiwan", "th": "thailand", "ph": "philippines", "id": "indonesia",
@@ -172,9 +181,12 @@ class _Fact:
     def current(self) -> bool:
         if self.outdated:
             return False
+        year = utcnow().year
         if self.kind == "affiliation":
-            return self.end is not None and self.end >= utcnow().year - RECENT_YEARS
-        return self.kind == "place" or (self.kind == "employment" and self.end is None)
+            return self.end is not None and self.end >= year - RECENT_YEARS
+        if self.kind == "employment":
+            return self.start is not None if self.end is None else self.end > year
+        return self.kind == "place"
 
     def __str__(self) -> str:
         if self.kind in ("bio", "topic"):
@@ -183,11 +195,19 @@ class _Fact:
         years = ""
         if self.start or self.end:
             years = f"{self.start or '?'} to {self.end or 'now or unstated'}"
-        return ", ".join(p for p in (self.text, self.org, place, years) if p)
+        listed = "Papers list " if self.kind == "affiliation" else ""
+        return listed + ", ".join(p for p in (self.text, self.org, place, years) if p)
 
 
 def _past(f: _Fact) -> str:
-    return "May be out of date, a newer entry is elsewhere" if f.outdated else "In the past"
+    """Why a fact that is not current is not."""
+    if f.outdated:
+        return "May be out of date, a newer entry is elsewhere"
+    if f.kind == "education" and _unfinished(f):
+        return "Listed as a student"
+    if f.start is None and f.end is None:
+        return "Dates not given, may be past"
+    return "Ended or ends this year" if f.end == utcnow().year else "In the past"
 
 
 def _flag_outdated(facts: list[_Fact]) -> list[_Fact]:
@@ -195,19 +215,30 @@ def _flag_outdated(facts: list[_Fact]) -> list[_Fact]:
     ongoing = [f for f in facts if f.kind in ("education", "employment") and f.end is None]
 
     def outdated(f: _Fact) -> bool:
+        if f.kind == "affiliation":
+            return any(
+                n.kind == "affiliation" and n.url == f.url and (n.end or 0) > (f.end or 0)
+                for n in facts
+            )
         return (
-            f.kind == "employment"
+            f in ongoing
+            and f.kind == "employment"
             and f.start is not None
             and any(
                 (n.start or 0) > (f.start or 0)
                 and n.city
                 and f.city
-                and fold(n.city) != fold(f.city)
+                and _place(n.city) != _place(f.city)
                 for n in ongoing
             )
         )
 
-    return [replace(f, outdated=True) if f in ongoing and outdated(f) else f for f in facts]
+    return [replace(f, outdated=True) if outdated(f) else f for f in facts]
+
+
+def _place(name: str) -> str:
+    folded = fold(name)
+    return PLACE_ALIASES.get(folded, folded)
 
 
 def _split_place(place: str | None) -> tuple[str, str]:
@@ -265,21 +296,59 @@ def _facts(h: Hit) -> list[_Fact]:
 # --- judging one person -----------------------------------------------------------------------
 
 
+# Cutting these would also match physical, police, and medicinal.
+_WHOLE_WORDS = frozenset({"physics", "policy", "medicine"})
+
+
 def _stem(token: str) -> str:
+    if token in _WHOLE_WORDS:
+        return token
     return token[:-1] if len(token) > 5 else token  # psychology ~ psychological
 
 
+def _same_word(word: str, token: str) -> bool:
+    if len(token) <= 3:
+        return word in (token, f"{token}s")  # "art" is not "artificial"
+    return word.startswith(_stem(token))
+
+
+def _phrase_at(words: list[str], tokens: list[str]) -> bool:
+    at = 0
+    for n, token in enumerate(tokens):
+        if n and token != "and" and words[at : at + 1] == ["and"]:
+            at += 2  # "electrical engineering" ~ "electrical and computer engineering"
+        if at >= len(words) or not _same_word(words[at], token):
+            return False
+        at += 1
+    return True
+
+
 def _mentions(text: str, terms: Iterable[str]) -> bool:
-    words = fold(text).split()
-    return any(
-        all(any(w.startswith(_stem(t)) for w in words) for t in fold(term).split())
-        for term in terms
-    )
+    """The words of a term must stand together: an MS in Computer Engineering is not CS."""
+    words = fold(text.replace("&", " and ")).split()
+    phrases = [fold(t.replace("&", " and ")).split() for t in terms]
+    return any(_phrase_at(words[i:], p) for p in phrases for i in range(len(words)))
+
+
+def _names(text: str, terms: Iterable[str]) -> bool:
+    """Whole words only: "Indiana" does not name "India"."""
+    return any(f" {fold(t)} " in f" {fold(text)} " for t in terms)
+
+
+def _sentences(text: str) -> list[str]:
+    return [s.strip() for s in re.split(r"[.;!?\n]+", text) if s.strip()]
+
+
+def _quote(f: _Fact, says: Callable[[str], bool]) -> str:
+    """The fact itself, or from a long text only the sentence that supports the verdict."""
+    if f.kind != "bio":
+        return str(f)
+    return next((s for s in _sentences(f.text) if says(s)), f.text)
 
 
 def _has_level(text: str, level: Level) -> bool:
     folded = fold(text)
-    return bool(_LEVELS[level].search(folded)) and not _POSTDOC.search(folded)
+    return bool(_LEVELS[level].search(folded)) and not _NOT_A_DEGREE.search(folded)
 
 
 def _unfinished(f: _Fact) -> bool:
@@ -289,15 +358,21 @@ def _unfinished(f: _Fact) -> bool:
     return (f.end is None and recent) or (f.end is not None and f.end > utcnow().year)
 
 
+_SHORTER = "Only a shorter name is listed, may be a different place"
+
+
 def _school(facts: list[_Fact], c: Criteria) -> Match:
-    at = [f for f in facts if f.org and orgs_overlap([f.org], c.schools)]
+    at = [f for f in facts if any(org_named(f.org, s) for s in c.schools)]
     for f in at:
         if f.kind == "education":
             return Match("school", "met", str(f), f.url)
     for f in at:
         return Match(
-            "school", "partial", f"Worked or published there, not as a student: {f}", f.url
+            "school", "partial", f"Worked or published there, no studies listed: {f}", f.url
         )
+    broader = next((f for f in facts if f.org and orgs_overlap([f.org], c.schools)), None)
+    if broader:
+        return Match("school", "partial", f"{_SHORTER}: {broader}", broader.url)
     return Match("school", "unknown")
 
 
@@ -310,24 +385,33 @@ def _degree(facts: list[_Fact], c: Criteria) -> Match:
             return Match("degree", "partial", f"May still be in progress: {f}", f.url)
         return Match("degree", "met", str(f), f.url)
     related = next((f for f in facts if f.text and _mentions(f.text, c.fields)), None)
+    if related:
+        seen = _quote(related, lambda s: _mentions(s, c.fields))[:160]
+    if related and c.degree is None:
+        note = f"Field seen, but not as a degree: {seen}"
+        return Match("degree", "partial", note, related.url)
     if leveled and related:
-        note = f"Right degree, field only seen elsewhere: {leveled[0]} / {related}"
-        return Match("degree", "partial", note[:300], leveled[0].url)
+        page = "" if related.url == leveled[0].url else f" ({related.url})"
+        note = f"Right degree, field only seen elsewhere: {str(leveled[0])[:160]} / {seen}{page}"
+        return Match("degree", "partial", note, leveled[0].url)
     if related:
         other = related.kind == "education" and any(_has_level(related.text, v) for v in _LEVELS)
         gap = "it is a different degree" if other else "the degree asked for is not stated"
-        return Match("degree", "partial", f"Field matches, {gap}: {related}"[:300], related.url)
+        return Match("degree", "partial", f"Field matches, {gap}: {seen}", related.url)
     return Match("degree", "unknown")
 
 
 def _employer(facts: list[_Fact], c: Criteria) -> Match:
     jobs = [f for f in facts if f.kind in ("employment", "affiliation") and f.org]
-    at = [f for f in jobs if orgs_overlap([f.org], c.employers)]
+    at = [f for f in jobs if any(org_named(f.org, e) for e in c.employers)]
     for f in at:
         if f.current:
             return Match("employer", "met", str(f), f.url)
     for f in at:
         return Match("employer", "partial", f"{_past(f)}: {f}", f.url)
+    broader = next((f for f in jobs if orgs_overlap([f.org], c.employers)), None)
+    if broader:
+        return Match("employer", "partial", f"{_SHORTER}: {broader}", broader.url)
     now = next((f for f in jobs if f.current and f.kind == "employment"), None)
     if now:
         return Match("employer", "mismatch", f"Listed elsewhere: {now}", now.url)
@@ -335,12 +419,21 @@ def _employer(facts: list[_Fact], c: Criteria) -> Match:
 
 
 def _in_place(f: _Fact, place: str) -> Status:
-    want, city, region = fold(place), fold(f.city), fold(f.region)
+    want, city = _place(place), _place(f.city)
+    want = STATE_NAMES.get(want, want)
+    parts = {fold(f.region), *(_place(r) for r in f.region.split(","))}
+    states = {STATE_NAMES.get(p, p) for p in parts} & set(US_STATES)
+    # Region codes repeat across countries: MI is Michigan, and Milan.
+    state = f.country in ("", "us") and want in states
+    if want in US_STATES and want not in CITY_AND_STATE:
+        # Kansas City is in Missouri, so a state's name in the city field proves nothing alone.
+        return "met" if state or (city == want and not states) else "unknown"
     if f" {want} " in f" {city} ":
         return "met"
-    parts = {region, *(fold(r) for r in f.region.split(","))}
-    if want in parts or US_STATES.get(want) in parts:
-        return "partial" if want in CITY_AND_STATE else "met"
+    if state:
+        return "met" if want == "new york" and city in NYC_BOROUGHS else "partial"
+    if want in parts and want not in US_STATES:
+        return "met"
     if want == COUNTRIES.get(f.country) or want == f.country:
         return "met"
     return "unknown"
@@ -359,39 +452,73 @@ def _location(facts: list[_Fact], c: Criteria) -> Match:
             best = Match("location", "partial", f"{note}: {f}", f.url)
     if best:
         return best
-    now = next((f for f in placed if f.current), None)
+    # A country code we cannot name may still be the country asked for.
+    named = [f for f in placed if not f.country or f.country in COUNTRIES]
+    now = next((f for f in named if f.current), None)
     if now:
         return Match("location", "mismatch", f"Listed elsewhere: {now}", now.url)
     return Match("location", "unknown")
 
 
-def _self_described(text: str, term: str) -> bool:
-    t, words = re.escape(fold(term)), fold(text)
-    # "I am a Vietnamese psychologist", but not "I am interested in Vietnam" or
-    # "I am a historian of Vietnam", and not "I am a Vietnamese literature professor".
-    subject = r"(?! (language|literature|history|studies|politics|culture|linguistics|economy))"
-    gap = r"( (?!(?:in|of|on|to|with|about|for)\b)\w+){0,2}"
-    origin = r"\b(born in|born and raised in|raised in|grew up in|originally from|native of)"
-    return bool(
-        re.search(rf"\b(i am|i m) (a|an)?{gap} ?\b{t}\b{subject}", words)
-        or re.search(rf"{origin}( \w+){{0,3}} {t}\b", words)
-        or re.search(rf"\b{t} (american|native|born|immigrant|refugee|national)\b", words)
-    )
+_SELF = r"(?:i am|i m|she is|he is)"
+_ROLE = r"(?:computer|software|data|clinical|medical|research|american|born|doctoral|graduate)"
+_PERSON = (
+    r"(?:\w+(?:ologist|icist)|scientist|economist|artist|journalist|researcher|engineer|developer"
+    r"|designer|writer|author|scholar|student|professor|doctor|physician|nurse|lawyer|founder"
+    r"|entrepreneur|academic|postdoc|phd|ph d|woman|man|person|citizen|immigrant|refugee"
+    r"|national(?! (?:university|academy|institute)))"
+)
+_KIN = (
+    r"(?:my|our|his|her|their|the|a|an|who|whose|not|nobody|mother|father|parents|family|study"
+    r"|studies|studied)"
+)
+_BORN = r"(?:born and raised|born|raised)"
+_BETWEEN = (
+    r"(?: (?!(?:and|to|but|of|for|with|near|before|after|during|while|when|where|not|a|an|the"
+    r"|that|who|my|our|i)\b)\w+){0,4}"
+)
+
+
+def _self_described(sentence: str, term: str) -> bool:
+    """The person says it of themselves: "I am a Vietnamese psychologist", "Born in Hue, Vietnam".
+
+    Not a subject ("I study Vietnamese American families") and not a relative ("My mother was
+    born in Vietnam"). Anything unclear is left to the weaker "mentioned" verdict.
+    """
+    t, words = re.escape(fold(term)), fold(sentence)
+    opening = r"(?:(?:first|second|generation|proud|ethnic|ethnically|originally|also) )*"
+    # What may follow, so "from Vietnam Airlines" and "Vietnamese refugee advocate" do not count.
+    then = r"(?:and|but|who|with|from|by|born|living|based|currently|now|in|at|to|of|on|interested)"
+    end = rf"(?: {then}\b|$)"
+    patterns = [
+        rf"\b{_SELF} {opening}(?:an? )?{opening}{t}(?: american)?{end}",
+        rf"\b{_SELF} (?:originally )?from{_BETWEEN} {t}{end}",
+        rf"\bi (?:come|came) from{_BETWEEN} {t}{end}",
+        rf"^originally from{_BETWEEN} {t}{end}",
+        rf"^(?:(?:(?!{_KIN}\b)\w+ ){{1,4}}(?:was|am|is) )?{_BORN} in{_BETWEEN} {t}\b(?! war)",
+        rf"^(?:(?:(?!{_KIN}\b)\w+ ){{0,3}}(?:i|she|he) )?grew up in{_BETWEEN} {t}\b(?! war)",
+    ]
+    if fold(term) not in COUNTRIES.values():  # "a Vietnam researcher" is not from there
+        role = rf"(?:{_ROLE} ){{0,3}}{_PERSON}(?: {_PERSON})*"
+        patterns.append(rf"(?:^|\b{_SELF} )(?:an? )?{opening}{t} {role}{end}")
+    return any(re.search(p, words) for p in patterns)
 
 
 def _background(facts: list[_Fact], c: Criteria) -> Match:
     bios = [f for f in facts if f.kind == "bio"]
     for f in bios:
-        if any(_self_described(f.text, t) for t in c.backgrounds):
-            return Match("background", "met", f"Own biography: {f.text[:240]}", f.url)
+        for sentence in _sentences(f.text):
+            if any(_self_described(sentence, t) for t in c.backgrounds):
+                return Match("background", "met", f"Own biography: {sentence[:240]}", f.url)
     for f in facts:
         country = COUNTRIES.get(f.country, "")
-        abroad = country and any(fold(t) == country for t in c.backgrounds)
-        if f.kind == "education" and (abroad or _mentions(f.org, c.backgrounds)):
+        there = _names(country or f.org, c.backgrounds)
+        if f.kind == "education" and there:
             return Match("background", "partial", f"Studied there: {f}", f.url)
     for f in facts:
-        if f.kind in ("bio", "topic") and _mentions(f.text, c.backgrounds):
-            note = f"Mentioned, could be a research topic: {f.text[:200]}"
+        if f.kind in ("bio", "topic") and _names(f.text, c.backgrounds):
+            said = _quote(f, lambda s: _names(s, c.backgrounds))[:200]
+            note = f"Mentioned, could be a research topic: {said}"
             return Match("background", "partial", note, f.url)
     return Match("background", "unknown")
 
@@ -399,7 +526,8 @@ def _background(facts: list[_Fact], c: Criteria) -> Match:
 def _keyword(facts: list[_Fact], c: Criteria) -> Match:
     for f in facts:
         if _mentions(f"{f.text} {f.org}", c.keywords):
-            return Match("keyword", "met", str(f)[:300], f.url)
+            said = _quote(f, lambda s: _mentions(s, c.keywords))
+            return Match("keyword", "met", said[:300], f.url)
     return Match("keyword", "unknown")
 
 
@@ -485,8 +613,23 @@ def _search_orcid(src: Orcid, c: Criteria, max_records: int) -> tuple[list[Hit],
             if len(ranked) >= max_records:
                 break
         chosen = ranked[:max_records]
-        hits = [h for h in pool.map(src.fetch, chosen) if h]
+        failures: list[str] = []
+
+        def open_record(ref: str) -> Hit | None:
+            if len(failures) >= MAX_FAILED_RECORDS:
+                return None
+            try:
+                return src._fetch(ref)
+            except Exception as exc:  # one malformed record must not lose the others
+                failures.append(str(exc) if isinstance(exc, SourceError) else type(exc).__name__)
+                return None
+
+        hits = [h for h in pool.map(open_record, chosen) if h]
     note = f"{len(ranked)} possible people; opened {len(chosen)} records, {len(hits)} readable"
+    if failures:
+        note += f"; {len(failures)} failed ({failures[0]})"
+        if len(failures) >= MAX_FAILED_RECORDS:
+            note += ", stopped early"
     steps.append(SearchStep(src.name, "open full records", len(ranked), len(hits), note))
     return hits, steps
 
@@ -554,6 +697,13 @@ def _search_exa(src: BaseSource, c: Criteria, limit: int) -> tuple[list[Hit], li
     return list(hits.values()), steps
 
 
+def _without_searched_orgs(h: Hit, c: Criteria) -> Hit:
+    """Everyone found shares the school or employer searched for, so it cannot confirm identity."""
+    searched = [*c.schools, *c.employers]
+    orgs = [o for o in h.payload.get("orgs") or [] if not orgs_overlap([o], searched)]
+    return replace(h, payload={**h.payload, "orgs": orgs})
+
+
 def find_people(
     criteria: Criteria,
     *,
@@ -562,19 +712,29 @@ def find_people(
     registry: dict[SourceName, BaseSource] | None = None,
 ) -> PeopleResult:
     reg = registry if registry is not None else SOURCES
-    jobs: list[Callable[[], tuple[list[Hit], list[SearchStep]]]] = []
+    jobs: list[tuple[SourceName, Callable[[], tuple[list[Hit], list[SearchStep]]]]] = []
     orcid, openalex, exa = (
         reg.get(n) for n in (SourceName.ORCID, SourceName.OPENALEX, SourceName.EXA)
     )
     if isinstance(orcid, Orcid):
-        jobs.append(lambda: _search_orcid(orcid, criteria, max_records))
+        jobs.append((orcid.name, lambda: _search_orcid(orcid, criteria, max_records)))
     if isinstance(openalex, OpenAlex):
-        jobs.append(lambda: _search_openalex(openalex, criteria))
+        jobs.append((openalex.name, lambda: _search_openalex(openalex, criteria)))
     if exa is not None:
-        jobs.append(lambda: _search_exa(exa, criteria, limit))
+        jobs.append((exa.name, lambda: _search_exa(exa, criteria, limit)))
+
+    def isolated(
+        job: tuple[SourceName, Callable[[], tuple[list[Hit], list[SearchStep]]]],
+    ) -> tuple[list[Hit], list[SearchStep]]:
+        name, run = job
+        try:
+            return run()
+        except Exception as exc:  # a malformed answer from one source must not lose the others
+            return [], [SearchStep(name, "", None, 0, f"error: {type(exc).__name__}")]
+
     with ThreadPoolExecutor(max_workers=max(1, len(jobs))) as pool:
-        results = list(pool.map(lambda job: job(), jobs))
-    hits = [h for found, _ in results for h in found]
+        results = list(pool.map(isolated, jobs))
+    hits = [_without_searched_orgs(h, criteria) for found, _ in results for h in found]
     people = [judge(e, criteria) for e in resolve_identity(hits)]
     # One weak signal among several criteria is noise, not a candidate.
     floor = 1.0 if len(criteria.names()) > 1 else STATUS_POINTS["partial"]

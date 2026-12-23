@@ -7,6 +7,7 @@ from typing import Any
 
 from core.cache import TTL_PROFILE, TTL_SEARCH
 from core.models import Hit, SourceName, SourceQuery
+from core.resolve import orgs_overlap
 from core.sources.base import BaseSource, make_hit, register
 
 API = "https://api.openalex.org/authors"
@@ -74,7 +75,7 @@ class OpenAlex(BaseSource):
         return self._hit(a, ref) if a.get("id") else None
 
     def institution_id(self, name: str) -> str | None:
-        """OpenAlex id of the best institution match. May raise; callers isolate."""
+        """OpenAlex id of the best match that carries this name. May raise; callers isolate."""
         data = self.http.get(
             self.name,
             INSTITUTIONS,
@@ -82,7 +83,9 @@ class OpenAlex(BaseSource):
             ttl=TTL_PROFILE,
         ).json()
         results = data.get("results") or []
-        return str(results[0]["id"]).rsplit("/", 1)[-1] if results else None
+        if not results or not orgs_overlap([results[0].get("display_name") or ""], [name]):
+            return None  # the top hit is a different institution
+        return str(results[0]["id"]).rsplit("/", 1)[-1]
 
     def authors_at_all(self, institution_ids: list[str], limit: int = 50) -> tuple[int, list[Hit]]:
         """Authors whose papers list every given institution. May raise; callers isolate."""

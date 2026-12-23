@@ -130,7 +130,8 @@ def find_people_json(
         "how_to_read": (
             "met: the linked page says so. partial: related or past evidence, read the note. "
             "mismatch: the page lists something else now. unknown: no public evidence found, "
-            "which is not a no. Names are never used as evidence of background. The registries "
+            "which is not a no. 'Papers list X' is an affiliation printed on papers, not a "
+            "confirmed job. Names are never used as evidence of background. The registries "
             "cover mostly researchers, so this list is not complete for other professions."
         ),
         "generated_at": r.generated_at,
@@ -147,7 +148,9 @@ def people_brief(result: dict[str, Any]) -> str:
         lines.append(f"\n{p['name']} ({p['met']}/{p['of']}) {' '.join(p['links'][:3])}")
         for m in p["criteria"]:
             if m["status"] != "unknown":
-                lines.append(f"  {m['criterion']}: {m['status']} | {m['evidence'][:160]}")
+                lines.append(
+                    f"  {m['criterion']}: {m['status']} | {m['evidence'][:160]} <{m['source_url']}>"
+                )
     lines.append("\nCoverage (source, query, exist, read, note):")
     lines += [
         f"  {s['source']} | {s['query']} | {s['found']} | {s['read']} | {s['note']}"
