@@ -1,4 +1,4 @@
-"""CLI: `uv run python -m core <dossier|discover|handle|page|whats-new|sources>`."""
+"""CLI: `uv run python -m core <dossier|discover|people|handle|page|whats-new|sources>`."""
 
 from __future__ import annotations
 
@@ -11,12 +11,15 @@ from core.api import (
     discover_json,
     dossier_json,
     find_handle_json,
+    find_people_json,
     footprint_page_text,
     list_sources_json,
+    people_brief,
     whats_new_from_file,
     whats_new_json,
 )
 
+PEOPLE_FLAGS = ("school", "field", "employer", "location", "background", "keyword")
 IDENTIFIER_FLAGS = ("openalex", "semantic_scholar", "github", "youtube_channel")
 
 
@@ -37,6 +40,13 @@ def main(argv: list[str] | None = None) -> int:
     p_discover.add_argument("--location")
     p_discover.add_argument("--org")
     p_discover.add_argument("--limit", type=int, default=20)
+
+    p_people = sub.add_parser("people", help="who matches school, degree, employer, place, ...")
+    for flag in PEOPLE_FLAGS:
+        p_people.add_argument(f"--{flag}", dest=f"{flag}s", action="append", help="repeatable")
+    p_people.add_argument("--degree", choices=["phd", "masters", "bachelors"])
+    p_people.add_argument("--limit", type=int, default=30)
+    p_people.add_argument("--brief", action="store_true", help="short text instead of JSON")
 
     p_handle = sub.add_parser("handle", help="public handles for one person")
     p_handle.add_argument("person")
@@ -75,6 +85,14 @@ def main(argv: list[str] | None = None) -> int:
         result = dossier_json(args.person, args.org, args.location, args.limit)
     elif args.cmd == "discover":
         result = discover_json(args.description, args.location, args.org, args.limit)
+    elif args.cmd == "people":
+        values = {f"{flag}s": getattr(args, f"{flag}s") for flag in PEOPLE_FLAGS}
+        if not (args.degree or any(values.values())):
+            parser.error("people needs at least one criterion, for example --school")
+        result = find_people_json(degree=args.degree, limit=args.limit, **values)
+        if args.brief:
+            print(people_brief(result))
+            return 0
     elif args.cmd == "handle":
         result = find_handle_json(args.person, args.platform, args.org)
     elif args.cmd == "whats-new":

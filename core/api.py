@@ -12,6 +12,7 @@ from core.dossier import dossier as _dossier
 from core.follow import FollowReport, FollowTarget, load_watchlist, whats_new
 from core.models import Dossier, Entity, Hit, SourceName
 from core.page import render_markdown
+from core.people import Criteria, Person, find_people, web_queries
 from core.sources import describe_sources
 
 HANDLE_FIELDS = {"handle_github", "handle_x", "handle_orcid", "website", "youtube_channel"}
@@ -82,6 +83,80 @@ def discover_json(
         "footer": _footer(r.unavailable, r.source_status),
         "generated_at": r.generated_at,
     }
+
+
+def _person_summary(p: Person) -> dict[str, Any]:
+    links = [h.url for h in p.entity.hits]
+    for h in p.entity.hits:
+        links += [str(u) for u in h.payload.get("links") or []]
+    return {
+        "name": p.entity.display_name,
+        "met": p.met,
+        "of": len(p.matches),
+        "score": p.score,
+        "criteria": [to_jsonable(m) for m in p.matches],
+        "links": list(dict.fromkeys(links))[:6],
+        "sources": sorted({h.source.value for h in p.entity.hits}),
+    }
+
+
+def find_people_json(
+    schools: list[str] | None = None,
+    degree: str | None = None,
+    fields: list[str] | None = None,
+    employers: list[str] | None = None,
+    locations: list[str] | None = None,
+    backgrounds: list[str] | None = None,
+    keywords: list[str] | None = None,
+    limit: int = 30,
+) -> dict[str, Any]:
+    criteria = Criteria(
+        schools=tuple(schools or ()),
+        degree=degree,  # type: ignore[arg-type]  # validated in Criteria
+        fields=tuple(fields or ()),
+        employers=tuple(employers or ()),
+        locations=tuple(locations or ()),
+        backgrounds=tuple(backgrounds or ()),
+        keywords=tuple(keywords or ()),
+    )
+    r = find_people(criteria, limit=limit)
+    return {
+        "criteria": to_jsonable(criteria),
+        "matches_every_criterion": sum(p.met == len(p.matches) for p in r.people),
+        "people": [_person_summary(p) for p in r.people],
+        "candidates_not_shown": r.not_shown,
+        "coverage": [to_jsonable(s) for s in r.steps],
+        "suggested_web_searches": web_queries(criteria),
+        "how_to_read": (
+            "met: the linked page says so. partial: related or past evidence, read the note. "
+            "mismatch: the page lists something else now. unknown: no public evidence found, "
+            "which is not a no. 'Papers list X' is an affiliation printed on papers, not a "
+            "confirmed job. Names are never used as evidence of background. The registries "
+            "cover mostly researchers, so this list is not complete for other professions."
+        ),
+        "generated_at": r.generated_at,
+    }
+
+
+def people_brief(result: dict[str, Any]) -> str:
+    """The find_people result as short text: one block per person, then what was covered."""
+    lines = [
+        f"{result['matches_every_criterion']} meet every criterion; {len(result['people'])} shown; "
+        f"{result['candidates_not_shown']} more not shown"
+    ]
+    for p in result["people"]:
+        lines.append(f"\n{p['name']} ({p['met']}/{p['of']}) {' '.join(p['links'][:3])}")
+        for m in p["criteria"]:
+            if m["status"] != "unknown":
+                lines.append(
+                    f"  {m['criterion']}: {m['status']} | {m['evidence'][:160]} <{m['source_url']}>"
+                )
+    lines.append("\nCoverage (source, query, exist, read, note):")
+    lines += [
+        f"  {s['source']} | {s['query']} | {s['found']} | {s['read']} | {s['note']}"
+        for s in result["coverage"]
+    ]
+    return "\n".join(lines)
 
 
 def find_handle_json(

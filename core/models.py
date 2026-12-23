@@ -18,6 +18,7 @@ class SourceName(StrEnum):
     GDELT = "gdelt"
     TINYFISH_NEWS = "tinyfish_news"
     SEMANTIC_SCHOLAR = "semantic_scholar"
+    ORCID = "orcid"
 
 
 def utcnow() -> datetime:

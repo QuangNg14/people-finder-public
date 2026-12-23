@@ -31,6 +31,7 @@ SOURCE_WEIGHT: dict[SourceName, float] = {
     SourceName.EXA: 1.0,
     SourceName.GITHUB: 0.8,
     SourceName.OPENALEX: 0.8,
+    SourceName.ORCID: 0.8,
     SourceName.SEMANTIC_SCHOLAR: 0.7,
     SourceName.YOUTUBE: 0.6,
     SourceName.PODCAST_INDEX: 0.5,
@@ -65,6 +66,14 @@ SHARED_HOSTS = frozenset(
     }
 )
 ORG_STOPWORDS = frozenset({"inc", "llc", "ltd", "corp", "corporation", "co", "the", "company"})
+# "New York University" is not "York University"; "Hanoi University of Science and Technology" is
+# not "Hanoi University".
+SCHOOL_WORDS = frozenset({"university", "college", "institute", "school", "academy"})
+OTHER_SCHOOL_BEFORE = frozenset(
+    {"new", "north", "south", "east", "west", "northern", "southern", "eastern", "western"}
+    | {"central", "george"}
+)
+OTHER_SCHOOL_AFTER = frozenset({"of", "and"})
 _GITHUB_PROFILE = re.compile(r"^https?://(?:www\.)?github\.com/([A-Za-z0-9-]{1,39})/?$")
 _ORCID = re.compile(r"(\d{4}-\d{4}-\d{4}-\d{3}[\dX])")
 
@@ -74,9 +83,15 @@ _ORCID = re.compile(r"(\d{4}-\d{4}-\d{4}-\d{3}[\dX])")
 
 def fold(text: str) -> str:
     """Casefold, strip accents, and reduce to alphanumeric tokens separated by single spaces."""
-    decomposed = unicodedata.normalize("NFKD", text or "")
+    # The Vietnamese d with stroke has no decomposition, so it would otherwise be dropped.
+    plain = (text or "").replace("\u0111", "d").replace("\u0110", "D")
+    decomposed = unicodedata.normalize("NFKD", plain)
     ascii_only = "".join(c for c in decomposed if not unicodedata.combining(c))
     return " ".join(re.sub(r"[^0-9a-z]+", " ", ascii_only.casefold()).split())
+
+
+def _same_or_initial(x: str, y: str) -> bool:
+    return x == y or (len(x) == 1 and y.startswith(x)) or (len(y) == 1 and x.startswith(y))
 
 
 def names_match(a: str | None, b: str | None) -> bool:
@@ -87,9 +102,9 @@ def names_match(a: str | None, b: str | None) -> bool:
         return True
     if len(ta) < 2 or len(tb) < 2 or ta[-1] != tb[-1]:
         return False
-    fa, fb = ta[0], tb[0]
     # "Geoffrey Hinton" ~ "Geoffrey E. Hinton" ~ "G. Hinton". Weak by design (weight 0.2).
-    return fa == fb or (len(fa) == 1 and fb.startswith(fa)) or (len(fb) == 1 and fa.startswith(fb))
+    # Middle names may be missing but not different: "Thi Lan Nguyen" is not "Thi Mai Nguyen".
+    return all(_same_or_initial(x, y) for x, y in zip(ta[:-1], tb[:-1], strict=False))
 
 
 def name_in_text(name: str, text: str) -> bool:
@@ -100,14 +115,31 @@ def name_in_text(name: str, text: str) -> bool:
     return f" {' '.join(tokens)} " in hay or f" {tokens[0]} {tokens[-1]} " in hay
 
 
-def org_tokens(org: str | None) -> frozenset[str]:
-    return frozenset(t for t in fold(org or "").split() if t not in ORG_STOPWORDS and len(t) > 1)
+def org_tokens(org: str | None) -> list[str]:
+    words = fold((org or "").replace("&", " and ")).split()
+    return [t for t in words if t not in ORG_STOPWORDS and len(t) > 1]
+
+
+def org_named(listed: str, name: str) -> bool:
+    """Whether `name` appears whole inside the listed organization, as the same organization."""
+    have, want = org_tokens(listed), org_tokens(name)
+    if set(want) <= SCHOOL_WORDS:
+        return False
+    is_school = bool(SCHOOL_WORDS & set(have))
+    for i in range(len(have) - len(want) + 1):
+        end = i + len(want)
+        if have[i:end] != want:
+            continue
+        before, after = have[i - 1 : i] if i else [], have[end : end + 1]
+        if is_school and (OTHER_SCHOOL_BEFORE & {*before} or OTHER_SCHOOL_AFTER & {*after}):
+            continue
+        return True
+    return False
 
 
 def orgs_overlap(a: Iterable[str], b: Iterable[str]) -> bool:
-    ta = [org_tokens(x) for x in a]
-    tb = [org_tokens(x) for x in b]
-    return any(x and y and (x <= y or y <= x) for x in ta for y in tb)
+    names = list(b)
+    return any(org_named(x, y) or org_named(y, x) for x in a for y in names)
 
 
 def canonical_url(url: str) -> str:
