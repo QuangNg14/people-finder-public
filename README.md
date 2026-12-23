@@ -5,7 +5,7 @@ want, return a **structured, per-field cited** result, over public sources, with
 database of people**.
 
 All phases of [`docs/roadmap.md`](docs/roadmap.md) are implemented: the product-safe core, all
-nine core sources, identity resolution, both planners, the `people-core` MCP server, the
+ten core sources, criteria search, identity resolution, both planners, the `people-core` MCP server, the
 and the consented-directory schemas. The dev/test-only `instrument/` layer described in the docs is
 not part of this public repository.
 
@@ -26,9 +26,10 @@ not part of this public repository.
 | Prior art teardown (Alias 2021, job crawler) | done |
 | Implementation roadmap with acceptance criteria | done |
 | Core: models, citation invariant, cache, HTTP client (phases 0 to 1) | done |
-| Core sources: GitHub, Exa, OpenAlex, Semantic Scholar, YouTube, Podcast Index, iTunes, GDELT, TinyFish (phases 2 to 4) | done, offline-tested; keyed sources not yet live-verified |
+| Core sources: GitHub, Exa, OpenAlex, Semantic Scholar, YouTube, Podcast Index, iTunes, GDELT, TinyFish (phases 2 to 4), ORCID | done, offline-tested; keyed sources not yet live-verified |
 | Resolution, dossier, discovery (phases 5 to 7) | done |
-| `people-core` MCP server (phase 8) | done, not yet registered in a Claude session |
+| `people-core` MCP server (phase 8) | done; starts and answers over stdio, not yet registered in a Claude session |
+| Criteria search (`people`, `find_people`) | done; live-verified keyless on ORCID and OpenAlex (2026-12-22), Exa path offline-tested only |
 | `instrument/` layer (phase 9): LinkedIn, Instagram, X, Reddit, transcripts | done, dev/test only; transcripts live-verified, others offline-tested |
 | Consented-directory schemas (phase 10) | done |
 | Follow, "what's new since" (phase 11, Alias revival) | done; OpenAlex/GitHub/GDELT live-verified keyless |
@@ -57,9 +58,9 @@ claim carries `source_url`; `footer` names every source that was unavailable or 
 `other_people_with_this_name` lists same-name people that were deliberately not merged.
 
 `people` judges each person trait by trait (`met`, `partial`, `mismatch`, `unknown`), links the page
-behind every verdict, and reports in `coverage` how many records exist and how many were read. It
-runs keyless on ORCID and OpenAlex, which cover mostly researchers; `EXA_API_KEY` adds everyone
-else. Background is matched only on what people publish about themselves, never on names. The ORCID
+behind every verdict, and reports in `coverage` how many records exist, how many were read, and how
+many failed to load. It runs keyless on ORCID, plus OpenAlex when both a school and an employer are
+given. Both cover mostly researchers; `EXA_API_KEY` adds everyone else. Background is matched only on what people publish about themselves, never on names. The ORCID
 public API is licensed for non-commercial use only, so a paid product needs ORCID membership or a
 different source. `.claude/agents/people-finder.md` is a Claude Code agent that adds web search:
 run `claude --agent people-finder` here and ask in plain language.
@@ -83,8 +84,8 @@ news = false        # skip TinyFish/GDELT name search
 
 Nothing polls: schedule `whats-new` yourself if you want a digest.
 
-The MCP server exposes the same operations as tools (`dossier`, `discover`, `find_handle`,
-`list_sources`, `footprint_page`, `whats_new`):
+The MCP server exposes the same operations as tools (`dossier`, `discover`, `find_people`,
+`find_handle`, `list_sources`, `footprint_page`, `whats_new`):
 
 ```bash
 claude mcp add-json people-core -s user \
@@ -186,6 +187,7 @@ Names only, in `.env`. Never commit values, never put them in the Obsidian vault
 | `YOUTUBE_API_KEY` | video and channel source | free |
 | `PODCAST_INDEX_KEY` + `PODCAST_INDEX_SECRET` | podcast appearances | free |
 | `OPENALEX_EMAIL` | polite pool, not a key | free |
+| `OPENALEX_API_KEY` | optional, raises the daily OpenAlex budget | free |
 | `SEMANTIC_SCHOLAR_API_KEY` | papers, papers complement | free |
 
 Only `EXA_API_KEY` is load-bearing for the core. Everything else degrades to `unavailable` and is

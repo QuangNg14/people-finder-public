@@ -117,6 +117,9 @@ summarizer or drafter, never as a data source. Muse the consumer agent is a sepa
 
 ## OpenAlex: keyless confirmed working
 
+Live headers on 2026-12-22 settle the keyless side: $0.10 (1,000 credits) per day, $0.001 per
+institution search. The paragraph below predates that measurement.
+
 Official documentation states OpenAlex data is free, including casual API use. A third-party source
 claims OpenAlex became key-required and credit-metered in February 2026. The reported pricing page
 404s.

@@ -24,7 +24,11 @@ the worse value at personal volume, so this is only worth revisiting if the tool
 
 ---
 
-## 2. OpenAlex free-versus-metered (owner: implementation)
+## 2. OpenAlex free-versus-metered (keyless side resolved)
+
+**Measured 2026-12-22:** keyless calls work and are metered. The response headers report a limit of
+$0.10 (1,000 credits) per day, and an institution search costs $0.001 (10 credits). The keyed budget
+has not been checked with a live call. The original question is kept below.
 
 Official OpenAlex documentation states that OpenAlex data is free, including casual API use. A
 third-party source claims OpenAlex became key-required and credit-metered in February 2026. These do
