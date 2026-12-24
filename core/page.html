@@ -68,7 +68,7 @@ const EXAMPLES = [
   'Người làm podcast tiếng Việt về nghề nghiệp trong ngành công nghệ',
 ];
 const PLATFORM = {linkedin:'LinkedIn',facebook:'Facebook',instagram:'Instagram',threads:'Threads',x:'X',youtube:'YouTube',
-  tiktok:'TikTok',bluesky:'Bluesky',github:'GitHub',podcast:'Podcast',zalo:'Zalo'};
+  tiktok:'TikTok',bluesky:'Bluesky',github:'GitHub',podcast:'Podcast'};
 const BASIS = [['own','Listed by them'],['site','On a linked site, may be a company or someone else'],['search','Found by search, check it is them']];
 const KIND = [['podcast','Podcasts'],['video','Videos'],['talk','Talks'],['interview','Interviews'],['article','Articles'],
   ['news','News'],['paper','Papers'],['code','Code']];
@@ -107,7 +107,7 @@ const accounts = links => {
   const groups = BASIS.map(([key, label]) => [label, links.filter(l => l.basis === key)]).filter(([, l]) => l.length);
   if (!groups.length) return [el('h3', {}, 'Accounts'), el('p', {className: 'soft'}, 'None found on public pages.')];
   return groups.flatMap(([label, list]) => [el('h3', {}, label), el('div', {className: 'links'}, list.map(l =>
-    link(l.url, l.platform === 'zalo' ? 'Zalo, shown on their site' : PLATFORM[l.platform] + ' ' + l.handle)))]);
+    link(l.url, PLATFORM[l.platform] + ' ' + l.handle)))]);
 };
 const contentBlock = r => {
   const out = [el('div', {}, accounts(r.links)), ...r.notes.map(n => el('p', {className: 's-no'}, n))];

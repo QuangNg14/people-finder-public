@@ -31,8 +31,8 @@ LAN: dict[str, Any] = {
     "of": 2,
     "score": 0.5,
     "links": [
-        {"platform": "zalo", "url": "https://lan.example.org", "handle": "", "basis": "own",
-         "found_on": "https://lan.example.org"},
+        {"platform": "youtube", "url": "https://www.youtube.com/@lanx", "handle": "lanx",
+         "basis": "own", "found_on": "https://lan.example.org"},
         {"platform": "x", "url": "https://x.com/lanx", "handle": "lanx", "basis": "search",
          "found_on": None},
     ],
@@ -71,7 +71,7 @@ def test_a_result_says_how_far_to_trust_each_claim_and_account(asked: list[Any])
     }  # fmt: skip
     assert p["traits"][1] == {"trait": "In Hanoi", "status": "not found"}
     assert [(a["platform"], a["how_found"]) for a in p["accounts"]] == [
-        ("zalo", "they list it; this page has their Zalo contact"),
+        ("youtube", "they list it"),
         ("x", "found by search, check it is them"),
     ]
     assert out["dropped_without_evidence"] == 1 and out["notes"] and p["note"]

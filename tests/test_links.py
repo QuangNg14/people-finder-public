@@ -92,11 +92,9 @@ def test_a_malformed_address_is_not_a_profile() -> None:
     assert [x.handle for x in own_links(html, SITE, "Lan Example")] == ["lanexample"]
 
 
-def test_a_zalo_link_never_exposes_the_number() -> None:
-    html = '<a href="https://zalo.me/0900000000">Zalo</a>'
-    (found,) = own_links(html, "https://lan.example.org", "Lan Example")
-    assert found.platform == "zalo" and found.url == "https://lan.example.org"
-    assert "0900000000" not in repr(found)
+def test_a_zalo_link_is_a_phone_number_and_never_an_account() -> None:
+    html = '<a href="https://zalo.me/0900000000">Zalo</a><a href="https://x.com/lanexample">X</a>'
+    assert [x.platform for x in own_links(html, SITE, "Lan Example")] == ["x"]
 
 
 def test_only_links_that_look_like_the_owner_are_theirs() -> None:

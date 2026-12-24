@@ -73,13 +73,10 @@ def _recall(key: str) -> dict[str, Any] | None:
 
 
 def _accounts(links: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    out = []
-    for x in links:
-        how = HOW_FOUND[x["basis"]]
-        if x["platform"] == "zalo":
-            how += "; this page has their Zalo contact"
-        out.append({"platform": x["platform"], "url": x["url"], "how_found": how})
-    return out
+    return [
+        {"platform": x["platform"], "url": x["url"], "how_found": HOW_FOUND[x["basis"]]}
+        for x in links
+    ]
 
 
 def _trait(t: dict[str, Any]) -> dict[str, Any]:

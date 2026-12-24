@@ -295,13 +295,9 @@ def own_links(
     """
     known = tuple(known)
     seen: dict[tuple[str, str], tuple[Link, bool]] = {}
-    zalo = False
     reader = _read(html)
     for href, me in reader.links:
         url = _join(page_url, href)
-        if on_host(url, ("zalo.me",)):
-            zalo = zalo or not urlsplit(url).path.startswith("/g/")
-            continue
         link = profile_link(url)
         if link is None:
             continue
@@ -320,9 +316,6 @@ def own_links(
             out.append(replace(link, basis="own", found_on=page_url))
         elif theirs or on_platform[link.platform] == 1:
             out.append(replace(link, basis="site", found_on=page_url))
-    if zalo:
-        # A personal Zalo link is a phone number, so point to the page that offers it instead.
-        out.append(Link("zalo", page_url, "", "own", page_url))
     return out
 
 
