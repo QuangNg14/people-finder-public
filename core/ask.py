@@ -230,6 +230,7 @@ def web_people(
     description: str,
     traits: Sequence[str],
     *,
+    angle: str = "",
     exclude: Sequence[str] = (),
     like: str | None = None,
     limit: int = 10,
@@ -237,6 +238,7 @@ def web_people(
     numbered = "\n".join(f"{i}. {t}" for i, t in enumerate(traits, 1))
     similar = (
         f"\nPrefer people whose kind of work and seniority resemble this one: {like}\n"
+        "The traits are a guide here: aim for at least 5 people, even when they miss one or two.\n"
         if like
         else ""
     )
@@ -251,6 +253,7 @@ How to search:
 - Run 6 to 10 different searches, several at once: company team pages, speaker and conference pages,
   interviews, podcasts, news, school and alumni pages, community and professional groups, plus
   site:linkedin.com/in with role, employer, and city. Search in the local language too.
+{f"- Another search runs beside this one, so spend most of yours on {angle}." if angle else ""}
 - Never put ethnicity, nationality, or a typical surname into a search for personal profiles. Look
   for community groups and published interviews instead.
 - Return near matches too. When fewer than 6 people have every trait, keep searching with one trait

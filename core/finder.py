@@ -17,7 +17,14 @@ from core.ask import ClaudeError, parse_description, web_content, web_people
 from core.content import ContentRequest, fetch_content
 from core.engine import run_sources
 from core.evidence import HOSTED_SITES, Page, check_evidence, is_about, same_person, scrub
-from core.links import collect_links, fetch_page, on_host, page_key, profile_link
+from core.links import (
+    collect_links,
+    fetch_page,
+    on_host,
+    page_accounts,
+    page_key,
+    profile_link,
+)
 from core.models import Hit, SourceName, SourceQuery
 from core.people import Criteria, PeopleResult, Person, find_people, web_queries
 from core.resolve import fold, name_in_text, names_match, personal_domain
@@ -28,6 +35,12 @@ log = logging.getLogger("people_finder.finder")
 MAX_PEOPLE = 15
 MAX_REGISTRY_RECORDS = 60
 PAGE_WORKERS = 8
+# One web search finds different people each time, so two run at once and their lists are joined.
+ANGLES = (
+    "events and communities: speaker pages, meetups, podcasts, interviews, groups, and news",
+    "work and personal pages: company teams, personal sites, blogs, directories, and "
+    "site:linkedin.com/in by role, employer, and city",
+)
 POINTS = {"met": 1.0, "partial": 0.4, "mismatch": -0.3}
 TRUST = {"checked": 1.0, "record": 1.0, "page": 0.75, "open": 0.5}
 CONFIRMED = frozenset({"checked", "record"})
@@ -122,6 +135,7 @@ def _person(name: str, traits: list[dict[str, Any]], **over: Any) -> dict[str, A
         "website": "",
         "profiles": [],
         "listed": {},
+        "linked": {},
         "identifiers": {},
         "traits": traits,
         "confirmed": sum(t["check"] in CONFIRMED for t in met),
@@ -129,6 +143,47 @@ def _person(name: str, traits: list[dict[str, Any]], **over: Any) -> dict[str, A
         "of": len(traits),
         "score": _score(traits),
     } | over
+
+
+def _keys(urls: Iterable[str]) -> set[str]:
+    return {key for u in urls if u and (key := page_key(u))}
+
+
+def _same_candidate(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """One person in both lists: the name agrees, and so does a site, an account, or a page."""
+    if not names_match(a["name"], b["name"]):
+        return False
+    sites, cited = [], []
+    for raw in (a, b):
+        linkedin = {k for k in _keys(raw["profiles"]) if k.startswith("linkedin:")}
+        sites.append((_keys([raw["website"]]), linkedin))
+        cited.append(_keys([raw["website"], *raw["profiles"], *_cited(raw)]))
+    differ = any(x and y and not x & y for x, y in zip(*sites, strict=True))
+    return not differ and bool(cited[0] & cited[1])
+
+
+def _cited(raw: dict[str, Any]) -> list[str]:
+    return [t["source_url"] for t in raw["traits"]]
+
+
+def _join(lists: Iterable[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """One entry per person. People one search kept apart stay apart."""
+    out: list[dict[str, Any]] = []
+    for found in lists:
+        earlier = list(out)
+        for raw in found:
+            same = next((o for o in earlier if _same_candidate(o, raw)), None)
+            if same is None:
+                out.append(dict(raw))
+                continue
+            earlier.remove(same)
+            for key in ("aliases", "profiles", "traits"):
+                same[key] = [*same[key], *raw[key]]
+            for key in ("headline", "organization", "location", "website"):
+                same[key] = same[key] or raw[key]
+            if raw["note"] not in same["note"]:
+                same["note"] = f"{same['note']} {raw['note']}".strip()
+    return out
 
 
 def _from_web(
@@ -162,14 +217,22 @@ def _from_web(
         if (x := profile_link(u)) and x.platform == "github"
         if (page := pages[u]) and is_about(name, page)
     }
+    # A speaker or mentor profile about them often links the accounts their own site would.
+    linked = {
+        x.url: u
+        for u in sorted(proven - set(github))
+        if (page := pages[u]) and is_about(name, page)
+        for x in page_accounts(name, page)
+    }
     return _person(
         name,
         traits,
-        aliases=[scrub(a) for a in raw["aliases"]],
+        aliases=list(dict.fromkeys(scrub(a) for a in raw["aliases"])),
         headline=scrub(raw["headline"]),
         organization=scrub(raw["organization"]),
         note=scrub(raw["note"]),
         listed=github,
+        linked=linked,
         location=scrub(raw["location"]),
         website=_website(raw["website"]),
         profiles=[u for u in raw["profiles"] if profile_link(u)],
@@ -257,7 +320,9 @@ def _criteria(parsed: dict[str, Any]) -> Criteria | None:
 
 def _links(p: dict[str, Any]) -> list[dict[str, Any]]:
     try:
-        found = collect_links(p["name"], p["website"], p["profiles"], listed=p["listed"])
+        found = collect_links(
+            p["name"], p["website"], p["profiles"], listed=p["listed"], linked=p["linked"]
+        )
     except Exception as exc:  # one odd page must not lose the whole result
         log.warning("links failed: %s", type(exc).__name__)
         found = []
@@ -287,7 +352,19 @@ def search(
     result["web_searches"] = web_queries(criteria)[:1] if criteria else []
 
     def from_web() -> tuple[list[dict[str, Any]], int]:
-        found = web_people(description, labels, exclude=exclude, like=like)
+        with ThreadPoolExecutor(max_workers=len(ANGLES)) as pool:
+            jobs = [
+                pool.submit(web_people, description, labels, angle=a, exclude=exclude, like=like)
+                for a in ANGLES
+            ]
+        errors = [str(e) for job in jobs if isinstance(e := job.exception(), ClaudeError)]
+        if len(errors) == len(jobs):
+            raise ClaudeError(errors[0])
+        if errors:
+            result["notes"].append(
+                f"One of two web searches failed, so some people may be missing. {errors[0]}"
+            )
+        found = _join(job.result() for job in jobs if not isinstance(job.exception(), ClaudeError))
         progress(f"Checking the pages behind {len(found)} people")
         pages = _pages(t["source_url"] for raw in found for t in raw["traits"])
         kept = [p for raw in found if (p := _from_web(raw, labels, pages))]
@@ -406,6 +483,10 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
     progress("Collecting their accounts")
     website = website or _website(found_site)
     listed = dict(person.get("listed") or {})
-    links = _links({"name": name, "website": website, "profiles": profiles, "listed": listed})
+    linked = dict(person.get("linked") or {})
+    links = _links(
+        {"name": name, "website": website, "profiles": profiles, "listed": listed,
+         "linked": linked}
+    )  # fmt: skip
     ordered = sorted(unique.values(), key=lambda i: str(i["date"]), reverse=True)
     return {"name": name, "website": website, "links": links, "items": ordered, "notes": notes}

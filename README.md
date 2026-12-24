@@ -28,7 +28,8 @@ not part of this public repository.
 | Core: models, citation invariant, cache, HTTP client (phases 0 to 1) | done |
 | Core sources: GitHub, Exa, OpenAlex, Semantic Scholar, YouTube, Podcast Index, iTunes, GDELT, TinyFish (phases 2 to 4), ORCID | done, offline-tested; keyed sources not yet live-verified |
 | Resolution, dossier, discovery (phases 5 to 7) | done |
-| `people-core` MCP server (phase 8) | done; starts and answers over stdio, not yet registered in a Claude session |
+| `people-core` MCP server (phase 8) | done; `search_people` and `person_content` give a Claude chat what the local page does |
+| `people-finder` skill | done; plain-language search, cards, content and follow-ups in one chat |
 | Criteria search (`people`, `find_people`) | done; live-verified keyless on ORCID and OpenAlex (2026-12-22), Exa path offline-tested only |
 | `instrument/` layer (phase 9): LinkedIn, Instagram, X, Reddit, transcripts | done, dev/test only; transcripts live-verified, others offline-tested |
 | Consented-directory schemas (phase 10) | done |
@@ -62,7 +63,8 @@ claim carries `source_url`; `footer` names every source that was unavailable or 
 `serve` opens a page for this computer only. Describe people in English or Vietnamese and each match
 becomes a card: the quote and link behind every trait, their public accounts, their talks, podcasts,
 videos, articles, papers and code on request, and a search for similar people. It needs the `claude`
-command, signed in; searches use that plan and take two to four minutes. Results stay in the browser
+command, signed in; searches use that plan and take two to four minutes. Each one runs two web
+searches, because a single search finds different people every time. Results stay in the browser
 tab and are never saved.
 
 - "Quote found" means this tool read the page and those words follow that person's name. "On the page"
@@ -101,7 +103,17 @@ news = false        # skip TinyFish/GDELT name search
 
 Nothing polls: schedule `whats-new` yourself if you want a digest.
 
-The MCP server exposes the same operations as tools (`dossier`, `discover`, `find_people`,
+### In a Claude chat
+
+`.claude/skills/people-finder/SKILL.md` lets you ask in a normal Claude Code chat, in English or
+Vietnamese, and keep going: "show me what the first one published", "find more people like her",
+"which of them have LinkedIn?". It uses two tools of the MCP server below: `search_people` runs two web
+searches at once, joins them, checks every quote and collects accounts; `person_content` gathers one
+person's content. Copy the folder to `~/.claude/skills/` to use it outside this repository. People
+found are remembered only while the session runs. It works where the server runs, so on this computer
+or through a remote session to it, not in a cloud session.
+
+The MCP server exposes the other operations as tools too (`dossier`, `discover`, `find_people`,
 `find_handle`, `list_sources`, `footprint_page`, `whats_new`):
 
 ```bash

@@ -1,0 +1,126 @@
+"""The search and content tools as a Claude chat sees them. Every person is invented."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from core import chat
+
+LAN: dict[str, Any] = {
+    "name": "Lan Example",
+    "aliases": [],
+    "headline": "Founder, Example Tools",
+    "organization": "Example Tools",
+    "note": "The page is from 2021.",
+    "location": "Hanoi",
+    "website": "https://lan.example.org",
+    "profiles": [],
+    "listed": {},
+    "linked": {},
+    "identifiers": {"github": "lanexample"},
+    "traits": [
+        {"label": "Founder", "status": "met", "evidence": "co-founder of Example Tools",
+         "source_url": "https://example.org/team", "check": "checked"},
+        {"label": "In Hanoi", "status": "unknown", "evidence": "", "source_url": None,
+         "check": None},
+    ],
+    "confirmed": 1,
+    "to_check": 0,
+    "of": 2,
+    "score": 0.5,
+    "links": [
+        {"platform": "zalo", "url": "https://lan.example.org", "handle": "", "basis": "own",
+         "found_on": "https://lan.example.org"},
+        {"platform": "x", "url": "https://x.com/lanx", "handle": "lanx", "basis": "search",
+         "found_on": None},
+    ],
+}  # fmt: skip
+
+
+@pytest.fixture
+def asked(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    calls: list[Any] = []
+
+    def search(description: str, **kw: Any) -> dict[str, Any]:
+        calls.append((description, kw))
+        return {"description": description, "traits": ["Founder", "In Hanoi"], "people": [LAN],
+                "not_confirmed": 1, "notes": ["Not searched, no key set: Exa."],
+                "web_searches": [], "declined": ""}  # fmt: skip
+
+    def profile(person: dict[str, Any]) -> dict[str, Any]:
+        calls.append(person)
+        return {"name": person["name"], "website": "", "links": LAN["links"], "notes": [],
+                "items": [{"kind": "podcast", "title": "A talk", "url": "https://pod.example/1",
+                           "date": "2026-01-02", "check": "open"}]}  # fmt: skip
+
+    monkeypatch.setattr(chat, "search", search)
+    monkeypatch.setattr(chat, "profile", profile)
+    return calls
+
+
+def test_a_result_says_how_far_to_trust_each_claim_and_account(asked: list[Any]) -> None:
+    out = chat.search_people("founders in Hanoi")
+    (p,) = out["people"]
+    assert p["match"] == "1 of 2 confirmed, 0 to check"
+    assert p["traits"][0] == {
+        "trait": "Founder", "status": "met", "how_sure": "quote found",
+        "quote": "co-founder of Example Tools", "page": "https://example.org/team",
+    }  # fmt: skip
+    assert p["traits"][1] == {"trait": "In Hanoi", "status": "not found"}
+    assert [(a["platform"], a["how_found"]) for a in p["accounts"]] == [
+        ("zalo", "they list it; this page has their Zalo contact"),
+        ("x", "found by search, check it is them"),
+    ]
+    assert out["dropped_without_evidence"] == 1 and out["notes"] and p["note"]
+
+
+def test_content_for_someone_just_found_uses_everything_known(asked: list[Any]) -> None:
+    (p,) = chat.search_people("founders in Hanoi")["people"]
+    out = chat.person_content(p["id"])
+    assert asked[-1] == LAN
+    assert out["content"][0] == {
+        "kind": "podcast", "title": "A talk", "url": "https://pod.example/1",
+        "date": "2026-01-02", "how_sure": "check it is them",
+    }  # fmt: skip
+    assert out["search_in_your_own_accounts"]["linkedin"].endswith("keywords=Lan%20Example")
+
+
+def test_content_for_someone_named_in_the_chat(asked: list[Any]) -> None:
+    chat.person_content("Minh Sample", headline="Designer", website="https://minh.example.net")
+    assert asked[-1] == {
+        "name": "Minh Sample", "headline": "Designer", "website": "https://minh.example.net",
+    }  # fmt: skip
+
+
+def test_an_old_id_is_never_taken_for_a_name(asked: list[Any]) -> None:
+    with pytest.raises(ValueError, match="Search again"):
+        chat.person_content("p-0123456789")
+    assert asked == []
+
+
+def test_people_like_someone_found_leave_that_person_out(asked: list[Any]) -> None:
+    (p,) = chat.search_people("founders in Hanoi")["people"]
+    chat.search_people("founders in Hanoi", like=p["id"], exclude=["Minh Sample"])
+    assert asked[-1][1] == {
+        "like": "Founder, Example Tools, Hanoi", "exclude": ["Minh Sample", "Lan Example"],
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize("description", ["", "   ", "x" * 2001])
+def test_a_description_must_be_usable(asked: list[Any], description: str) -> None:
+    with pytest.raises(ValueError, match="Describe"):
+        chat.search_people(description)
+    assert asked == []
+
+
+def test_only_recent_people_are_remembered(
+    asked: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(chat, "MAX_REMEMBERED", 1)
+    (first,) = chat.search_people("a")["people"]
+    (second,) = chat.search_people("b")["people"]
+    chat.person_content(second["id"])
+    with pytest.raises(ValueError, match="Search again"):
+        chat.person_content(first["id"])

@@ -13,6 +13,7 @@ from typing import Any, Literal
 
 from fastmcp import FastMCP
 
+from core import chat
 from core.api import (
     discover_json,
     dossier_json,
@@ -33,6 +34,31 @@ server = FastMCP(
         "Read the footer: it names sources that were unavailable, so a missing field is explained."
     ),
 )
+
+
+@server.tool
+def search_people(
+    description: str, like: str | None = None, exclude: list[str] | None = None
+) -> dict[str, Any]:
+    """Find real people from a plain description, in English or Vietnamese. Start here.
+
+    Two web searches run at once and their lists are joined; every quote is then looked up on the
+    page it cites, and each person's public accounts are collected. It takes two to four minutes.
+    `like`: the `id` of someone found, or a short profile, to get similar people.
+    `exclude`: names already shown, to get new ones.
+    """
+    return chat.search_people(description, like, exclude or [])
+
+
+@server.tool
+def person_content(person: str, headline: str = "", website: str = "") -> dict[str, Any]:
+    """One person's talks, podcasts, videos, articles, papers, code, and further accounts.
+
+    `person`: the `id` from search_people, which is best because it carries what is already known.
+    For anyone else, their name, plus a headline and website to tell them from others with the same
+    name. It takes one to three minutes.
+    """
+    return chat.person_content(person, headline, website)
 
 
 @server.tool

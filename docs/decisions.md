@@ -370,3 +370,24 @@ misspelled one YouTube channel.
 **Rejected:** automating the owner's signed-in browser, or an MCP server that reuses a LinkedIn
 session (account loss); username hunters such as Sherlock and Maigret (the same username is often a
 different person, which D15 rules out); paid enrichment (leads with personal phones and emails).
+
+---
+
+## D25. People search lives in a Claude chat, with two searches per question
+
+**2026-12-24.** The same search and profile as the local page are tools of the MCP server
+(`search_people`, `person_content`), and the `people-finder` skill tells Claude how to call them, show
+people and answer follow-ups. The page stays as another view of the same code.
+
+Every question runs two web searches at once, one leaning on events and communities, one on work and
+personal pages. Two entries become one person only when the name and a site, account or cited page
+agree, and never when their sites or LinkedIn profiles differ. Accounts are also read from a cited
+page about the person and from data a page keeps in its scripts.
+
+**Because:** three identical single searches found 11 different people and only one of them each time.
+A chat already has follow-ups, needs no server to start, and is reachable from a phone through a
+remote session.
+
+**Rejected:** a separate product (it could not run on the owner's Claude plan, and would owe people
+notice under privacy law); leaving the search to Claude in the chat (links it never saw could not be
+dropped, and tests showed it redoing the search and trying to open LinkedIn).

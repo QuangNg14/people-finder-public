@@ -53,14 +53,15 @@ def _candidate(name: str, *quotes: str, url: str = TEAM, **over: Any) -> dict[st
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """What Claude, the web pages, and the registries will answer."""
-    w: dict[str, Any] = {"parsed": dict(PARSED), "people": [], "pages": {}, "registry": [],
-                         "asked": [], "criteria": [], "steps": []}  # fmt: skip
+    w: dict[str, Any] = {"parsed": dict(PARSED), "people": [], "more": [], "pages": {},
+                         "registry": [], "asked": [], "criteria": [], "steps": []}  # fmt: skip
 
     def web(description: str, traits: list[str], **kw: Any) -> list[dict[str, Any]]:
         w["asked"].append((description, traits, kw))
-        if isinstance(w["people"], Exception):
-            raise w["people"]
-        return list(w["people"])
+        answer = w["people"] if kw["angle"] == finder.ANGLES[0] else w["more"]
+        if isinstance(answer, Exception):
+            raise answer
+        return list(answer)
 
     def registry(criteria: Criteria, **_: Any) -> PeopleResult:
         w["criteria"].append(criteria)
@@ -259,7 +260,7 @@ def test_names_in_other_scripts_are_not_all_the_same(world: dict[str, Any]) -> N
 
 def test_an_empty_reason_in_quotes_does_not_stop_the_search(world: dict[str, Any]) -> None:
     r = finder.search("developer tool founders in Vietnam")
-    assert r["declined"] == "" and len(world["asked"]) == 1
+    assert r["declined"] == "" and world["asked"]
 
 
 def test_registries_run_only_for_school_degree_or_employer(world: dict[str, Any]) -> None:
@@ -299,6 +300,87 @@ def test_one_failing_side_does_not_lose_the_other(world: dict[str, Any]) -> None
     world["people"] = ClaudeError("Claude took longer than 420 seconds.")
     r = finder.search("x")
     assert any("420" in n for n in r["notes"])
+
+
+def test_two_searches_from_different_angles_become_one_list(world: dict[str, Any]) -> None:
+    world["people"] = [_candidate("Lan Example", "co-founder of Example Tools")]
+    world["more"] = [_candidate("Minh Sample", "designer at Example")]
+    world["pages"][TEAM] = _team(
+        "Lan Example is co-founder of Example Tools. Minh Sample is designer at Example."
+    )
+    assert {p["name"] for p in finder.search("x")["people"]} == {"Lan Example", "Minh Sample"}
+    assert {kw["angle"] for _, _, kw in world["asked"]} == set(finder.ANGLES)
+
+
+def test_one_person_found_twice_keeps_the_best_of_both(world: dict[str, Any]) -> None:
+    talk = "https://events.example.net/talk"
+    lan = "https://www.linkedin.com/in/lan-example"
+    first = _candidate("Lan Example", "co-founder of Example Tools", profiles=[lan])
+    second = _candidate(
+        "Lan Example", "a page that is gone", "lives in Hanoi", url=talk, headline="Speaker",
+        profiles=["https://vn.linkedin.com/in/lan-example/"], note="The talk is from 2021.",
+    )  # fmt: skip
+    world |= {"people": [first], "more": [second]}
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
+    world["pages"][talk] = Page(talk, "Talk", f"Lan Example lives in Hanoi. {FILLER}", "")
+    (p,) = finder.search("x")["people"]
+    assert [t["check"] for t in p["traits"]] == ["checked", "checked"]
+    assert (p["headline"], p["note"]) == ("Founder, Example Tools", "The talk is from 2021.")
+
+
+def test_two_people_with_one_name_are_not_joined(world: dict[str, Any]) -> None:
+    other = "https://events.example.net/talk"
+    world["people"] = [_candidate("Lan Example", "co-founder of Example Tools")]
+    world["more"] = [_candidate("Lan Example", "a nurse in Danang", url=other)]
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
+    world["pages"][other] = Page(other, "Talk", f"Lan Example is a nurse in Danang. {FILLER}", "")
+    assert len(finder.search("x")["people"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ({"website": "https://lan.example.org"}, {"website": "https://other.example"}),
+        (
+            {"profiles": ["https://www.linkedin.com/in/lan-1"]},
+            {"profiles": ["https://www.linkedin.com/in/lan-2"]},
+        ),
+    ],
+)
+def test_a_shared_page_does_not_join_people_with_different_accounts(
+    world: dict[str, Any], first: dict[str, Any], second: dict[str, Any]
+) -> None:
+    quote = "co-founder of Example Tools"
+    world["people"] = [_candidate("Lan Example", quote, **first)]
+    world["more"] = [_candidate("Lan Example", quote, **second)]
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
+    assert len(finder.search("x")["people"]) == 2
+
+
+def test_one_failed_search_is_said_and_the_other_is_kept(world: dict[str, Any]) -> None:
+    world["people"] = [_candidate("Lan Example", "co-founder of Example Tools")]
+    world["more"] = ClaudeError("Claude took longer than 420 seconds.")
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
+    r = finder.search("x")
+    assert [p["name"] for p in r["people"]] == ["Lan Example"]
+    assert len(r["notes"]) == 1 and "may be missing" in r["notes"][0] and "420" in r["notes"][0]
+
+
+def test_accounts_on_a_cited_profile_page_are_collected(world: dict[str, Any]) -> None:
+    url = "https://mentors.example.net/lan-example"
+    html = '<a href="https://www.linkedin.com/in/lx-99">In</a><a href="https://x.com/mentors">X</a>'
+    world["people"] = [_candidate("Lan Example", "mentor in Hanoi", url=url)]
+    world["pages"][url] = Page(url, "Lan Example | Mentors", f"mentor in Hanoi {FILLER}", html)
+    (p,) = finder.search("x")["people"]
+    assert p["linked"] == {"https://www.linkedin.com/in/lx-99": url}
+
+
+def test_accounts_on_a_page_about_several_people_are_not_collected(world: dict[str, Any]) -> None:
+    html = '<a href="https://www.linkedin.com/in/lx-99">In</a>'
+    world["people"] = [_candidate("Lan Example", "co-founder of Example Tools")]
+    text = f"Lan Example is co-founder of Example Tools. {FILLER}"
+    world["pages"][TEAM] = Page(TEAM, "Team", text, html)
+    assert finder.search("x")["people"][0]["linked"] == {}
 
 
 def test_similar_search_leaves_out_people_already_shown(world: dict[str, Any]) -> None:

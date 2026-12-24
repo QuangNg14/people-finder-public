@@ -1,0 +1,136 @@
+"""The search and profile of the local page, shaped for a conversation with Claude.
+
+People found are remembered only in this process, so a follow-up can name one by `id` without
+repeating what is known. Nothing is saved, and closing the session forgets them.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import uuid
+from collections import OrderedDict
+from collections.abc import Sequence
+from typing import Any
+from urllib.parse import quote
+
+from core.finder import profile, search
+
+MAX_DESCRIPTION = 2000
+MAX_REMEMBERED = 300
+HOW_SURE = {
+    "checked": "quote found",
+    "record": "public record",
+    "page": "on the page, check who it is about",
+    "open": "not confirmed, open the page",
+}
+HOW_FOUND = {
+    "own": "they list it",
+    "site": "linked on a page about them, may be someone else's",
+    "search": "found by search, check it is them",
+}
+CONTENT_CHECK = {"checked": "about them", "record": "from their own account"}
+# Run by the user in their own signed-in browser. This tool never opens a social network.
+OWN_SEARCHES = {
+    "linkedin": "https://www.linkedin.com/search/results/people/?keywords=",
+    "facebook": "https://www.facebook.com/search/people/?q=",
+    "instagram": "https://www.google.com/search?q=site%3Ainstagram.com+",
+    "threads": "https://www.threads.com/search?q=",
+    "x": "https://x.com/search?f=user&q=",
+    "youtube": "https://www.youtube.com/results?search_query=",
+}
+
+_ID = re.compile(r"p-[0-9a-f]{10}")
+_people: OrderedDict[str, dict[str, Any]] = OrderedDict()
+_lock = threading.Lock()
+
+
+def _remember(person: dict[str, Any]) -> str:
+    # Random, so an id from an earlier session can never point at a different person.
+    key = f"p-{uuid.uuid4().hex[:10]}"
+    with _lock:
+        _people[key] = person
+        while len(_people) > MAX_REMEMBERED:
+            _people.popitem(last=False)
+    return key
+
+
+def _recall(key: str) -> dict[str, Any] | None:
+    """The person behind an id, or None when this is not an id."""
+    if not _ID.fullmatch(key):
+        return None
+    with _lock:
+        person = _people.get(key)
+    if person is None:
+        raise ValueError("That id is from an earlier session. Search again, or give their name.")
+    return person
+
+
+def _accounts(links: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for x in links:
+        how = HOW_FOUND[x["basis"]]
+        if x["platform"] == "zalo":
+            how += "; this page has their Zalo contact"
+        out.append({"platform": x["platform"], "url": x["url"], "how_found": how})
+    return out
+
+
+def _trait(t: dict[str, Any]) -> dict[str, Any]:
+    if t["status"] == "unknown":
+        return {"trait": t["label"], "status": "not found"}
+    return {
+        "trait": t["label"],
+        "status": t["status"],
+        "how_sure": HOW_SURE.get(t["check"], HOW_SURE["open"]),
+        "quote": t["evidence"],
+        "page": t["source_url"],
+    }
+
+
+def _card(p: dict[str, Any]) -> dict[str, Any]:
+    shown = {key: p[key] for key in ("name", "headline", "location", "note", "website") if p[key]}
+    return {
+        "id": _remember(p),
+        **shown,
+        "match": f"{p['confirmed']} of {p['of']} confirmed, {p['to_check']} to check",
+        "traits": [_trait(t) for t in p["traits"]],
+        "accounts": _accounts(p["links"]),
+    }
+
+
+def search_people(
+    description: str, like: str | None = None, exclude: Sequence[str] = ()
+) -> dict[str, Any]:
+    if not 0 < len(description.strip()) <= MAX_DESCRIPTION:
+        raise ValueError(f"Describe who to look for, in up to {MAX_DESCRIPTION} characters.")
+    names = list(exclude)
+    if like and (person := _recall(like)):
+        like = ", ".join(filter(None, (person["headline"], person["location"])))
+        names.append(person["name"])
+    found = search(description.strip(), like=like or None, exclude=names)
+    return {
+        "looked_for": found["traits"],
+        "declined": found["declined"],
+        "people": [_card(p) for p in found["people"]],
+        "dropped_without_evidence": found["not_confirmed"],
+        "notes": found["notes"],
+    }
+
+
+def person_content(person: str, headline: str = "", website: str = "") -> dict[str, Any]:
+    known = _recall(person) or {"name": person, "headline": headline, "website": website}
+    found = profile(known)
+    name = str(found["name"])
+    return {
+        "name": name,
+        "website": found["website"],
+        "accounts": _accounts(found["links"]),
+        "content": [
+            {key: i[key] for key in ("kind", "title", "url", "date")}
+            | {"how_sure": CONTENT_CHECK.get(i["check"], "check it is them")}
+            for i in found["items"]
+        ],
+        "search_in_your_own_accounts": {k: v + quote(name) for k, v in OWN_SEARCHES.items()},
+        "notes": found["notes"],
+    }

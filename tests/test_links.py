@@ -9,7 +9,15 @@ import httpx
 import pytest
 import respx
 
-from core.links import Link, collect_links, fetch_page, own_links, profile_link, read_page
+from core.links import (
+    Link,
+    collect_links,
+    fetch_page,
+    own_links,
+    page_accounts,
+    profile_link,
+    read_page,
+)
 
 SITE = "https://lan.example.org/"
 SITE_X = "https://podcast.example.net/"
@@ -379,3 +387,38 @@ def test_a_link_inside_a_sentence_does_not_split_it() -> None:
       <a href="/t">Example Tools</a> and <b>hosts</b> a show.</p><p>Next<br>line</p>"""
     page = read_page(SITE, html)
     assert page.text == "Lan Example is co-founder of Example Tools and hosts a show.\nNext\nline"
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        '{"linkedin":"https://www.linkedin.com/in/lx-99"}',
+        '{"linkedin":"https:\\/\\/www.linkedin.com\\/in\\/lx-99"}',
+        'push("{\\"linkedin\\":\\"https://www.linkedin.com/in/lx-99\\"}")',
+        '{"linkedin":"https:\\u002F\\u002Flinkedin.com\\u002Fin\\u002Flx-99"}',
+    ],
+)
+def test_an_account_kept_only_in_the_page_data_is_found(script: str) -> None:
+    (link,) = own_links(f"<script>{script}</script>", SITE, "Lan Example")
+    assert (link.platform, link.handle, link.basis) == ("linkedin", "lx-99", "site")
+
+
+def test_page_data_never_competes_with_a_visible_link() -> None:
+    html = """<a href="https://www.linkedin.com/in/lx-99">In</a>
+      <script>{"others":["https://www.linkedin.com/in/a1","https://www.linkedin.com/in/b2"]}</script>"""
+    assert [x.handle for x in own_links(html, SITE, "Lan Example")] == ["lx-99"]
+
+
+def test_a_profile_on_another_site_gives_no_accounts_of_that_site() -> None:
+    html = """<a href="https://x.com/mentorsite">X</a><a href="https://zalo.me/0900000000">Z</a>
+      <a href="https://www.instagram.com/lan.example">I</a>
+      <a href="https://www.linkedin.com/in/lx-99">L</a>"""
+    page = read_page("https://mentors.example.net/lan-example", html)
+    found = {(x.platform, x.handle, x.basis) for x in page_accounts("Lan Example", page)}
+    assert found == {("instagram", "lan.example", "site"), ("linkedin", "lx-99", "site")}
+
+
+def test_accounts_from_a_cited_page_say_where_they_were_found() -> None:
+    url, page = "https://www.linkedin.com/in/lx-99", "https://mentors.example.net/lan-example"
+    (link,) = collect_links("Lan Example", None, [url], linked={url: page})
+    assert (link.basis, link.found_on) == ("site", page)

@@ -34,6 +34,8 @@ def test_mcp_server_exposes_exactly_the_core_tools() -> None:
         "find_people",
         "footprint_page",
         "list_sources",
+        "person_content",
+        "search_people",
         "whats_new",
     ]
 
