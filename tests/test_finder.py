@@ -134,6 +134,17 @@ def test_more_confirmed_traits_come_first(world: dict[str, Any]) -> None:
     assert [p["name"] for p in finder.search("x")["people"]] == ["Lan Example", "Minh Sample"]
 
 
+def test_a_requirement_missing_from_the_traits_is_put_back(world: dict[str, Any]) -> None:
+    world["parsed"] |= {
+        "traits": ["Product manager", "Based in H\u00e0 N\u1ed9i"],
+        "locations": ["Hanoi", "Ha Noi"],
+        "backgrounds": ["Vietnamese", "Viet"],
+        "schools": ["Example University"],
+    }
+    expected = ["Product manager", "Based in H\u00e0 N\u1ed9i", "Example University", "Vietnamese"]
+    assert finder.search("x")["traits"] == expected
+
+
 def test_a_declined_request_searches_nothing(world: dict[str, Any]) -> None:
     world["parsed"] |= {"decline": True, "decline_reason": "This is about one private person."}
     r = finder.search("find my ex")

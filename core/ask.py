@@ -211,7 +211,8 @@ def run_claude(
 def parse_description(description: str) -> dict[str, Any]:
     prompt = f"""Split this people search into traits. Use only what it says; add nothing.
 
-traits: each separate requirement as a short label, for example "Based in Vietnam".
+traits: each separate requirement as a short label, for example "Based in Vietnam". Include every
+requirement, also a nationality or community the request names.
 schools, degree, fields (of study), employers, locations, backgrounds, keywords: the same
 requirements as search terms. Leave a list empty when the request does not mention it. Each list
 holds alternatives for one requirement; spelling variants of what was asked are fine.

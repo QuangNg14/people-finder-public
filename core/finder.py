@@ -230,6 +230,16 @@ def _combine(web: list[dict[str, Any]], registry: list[dict[str, Any]]) -> list[
     return out
 
 
+def _labels(parsed: dict[str, Any]) -> list[str]:
+    """The traits to check. The model sometimes lists a requirement but leaves it out of these."""
+    labels = [scrub(t) for t in parsed["traits"]]
+    for wanted in ("schools", "employers", "locations", "backgrounds"):
+        said = f" {fold(' '.join(labels))} "
+        if parsed[wanted] and not any(f" {fold(v)} " in said for v in parsed[wanted]):
+            labels.append(scrub(parsed[wanted][0]))
+    return labels
+
+
 def _criteria(parsed: dict[str, Any]) -> Criteria | None:
     try:
         return Criteria(
@@ -263,7 +273,7 @@ def search(
 ) -> dict[str, Any]:
     progress("Reading your description")
     parsed = parse_description(description)
-    labels = [scrub(t) for t in parsed["traits"]] or [description]
+    labels = _labels(parsed) or [description]
     result: dict[str, Any] = {
         "description": description, "traits": labels, "people": [], "not_confirmed": 0,
         "notes": [], "web_searches": [],
