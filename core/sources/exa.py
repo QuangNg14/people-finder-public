@@ -32,8 +32,10 @@ def free_search(query: str, limit: int = 8) -> list[tuple[str, str]]:
         headers={"Accept": "application/json, text/event-stream"}
         | ({"x-api-key": key} if key else {}),
         ttl=0,
+        once=True,
     )
-    lines = answer.body.decode("utf-8", errors="replace").splitlines()
+    # Not splitlines, which also breaks at characters that a page's text can hold.
+    lines = answer.body.decode("utf-8", errors="replace").split("\n")
     data = next((x.removeprefix("data:") for x in lines if x.startswith("data:")), "{}")
     result = json.loads(data).get("result") or {}
     text = "\n".join(c.get("text", "") for c in result.get("content") or [])

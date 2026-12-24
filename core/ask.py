@@ -164,7 +164,7 @@ def _seen(events: list[dict[str, Any]]) -> frozenset[str]:
                 # Results start by repeating the query, and a guess in a query is not a result.
                 text = text.replace(json.dumps(query, ensure_ascii=False)[1:-1], " ", 1)
             keys.update(_addresses(text))
-            keys.update(_addresses(str(call.get("url") or "")))
+            keys.add(page_key(str(call.get("url") or "")))
     return frozenset(keys - {""})
 
 
@@ -234,6 +234,11 @@ Search: {json.dumps(description, ensure_ascii=False)}"""
     return run_claude(prompt, PARSE_SCHEMA, model=PARSE_MODEL, timeout=PARSE_TIMEOUT)[0]
 
 
+def _lead_keys(leads: Iterable[tuple[str, str]]) -> set[str]:
+    """The result's own address, whole, and every address in its text."""
+    return {key for url, text in leads for key in (page_key(url), *_addresses(text)) if key}
+
+
 def _given(leads: Iterable[tuple[str, str]]) -> str:
     """Another engine's results as part of the prompt."""
     texts = [text for _, text in leads]
@@ -300,7 +305,7 @@ For each person:
     result, seen = run_claude(
         prompt, PEOPLE_SCHEMA, model=SEARCH_MODEL, web=True, timeout=SEARCH_TIMEOUT
     )
-    seen = seen.union(*(_addresses(text) for _, text in leads))
+    seen = seen | _lead_keys(leads)
     return [
         p
         | {
@@ -339,7 +344,7 @@ Facebook, Instagram, Threads, X, YouTube, TikTok, GitHub, or podcast, only when 
     result, seen = run_claude(
         prompt, CONTENT_SCHEMA, model=SEARCH_MODEL, web=True, timeout=SEARCH_TIMEOUT
     )
-    seen = seen.union(*(_addresses(text) for _, text in leads))
+    seen = seen | _lead_keys(leads)
     return {
         "website": result["website"] if page_key(result["website"]) in seen else "",
         "profiles": [u for u in result["profiles"] if page_key(u) in seen],

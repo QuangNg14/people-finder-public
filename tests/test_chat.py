@@ -149,7 +149,7 @@ def test_a_page_that_is_not_their_site_never_replaces_it(asked: list[Any], page:
     (p,) = chat.search_people("founders in Hanoi")["people"]
     out = chat.person_content(p["id"], website=page)
     assert asked[-1] == LAN
-    assert any(page in n for n in out["notes"])
+    assert any("not used" in n for n in out["notes"])
 
 
 def test_words_that_start_like_an_id_are_not_one(asked: list[Any]) -> None:
@@ -208,3 +208,8 @@ def test_only_recent_people_are_remembered(
     chat.person_content(second["id"])
     with pytest.raises(ValueError, match="Search again"):
         chat.person_content(first["id"])
+
+
+def test_a_phone_link_given_as_a_website_is_not_repeated(asked: list[Any]) -> None:
+    (note,) = chat.person_content("Lan Example", website="zalo.me/0900000000")["notes"]
+    assert "0900" not in note and "not used" in note

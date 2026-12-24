@@ -157,8 +157,11 @@ class HttpClient:
         json_body: Any,
         headers: Mapping[str, str] | None = None,
         ttl: int = TTL_SEARCH,
+        once: bool = False,
     ) -> HttpResult:
-        return self.request(source, "POST", url, json_body=json_body, headers=headers, ttl=ttl)
+        return self.request(
+            source, "POST", url, json_body=json_body, headers=headers, ttl=ttl, once=once
+        )
 
     def request(
         self,
@@ -170,6 +173,7 @@ class HttpClient:
         json_body: Any = None,
         headers: Mapping[str, str] | None = None,
         ttl: int = TTL_SEARCH,
+        once: bool = False,  # for an extra that is not worth waiting for
     ) -> HttpResult:
         # Headers are excluded from the key: they carry credentials and per-call timestamps.
         key = cache_key(source, method, url, params, json_body)
@@ -179,7 +183,8 @@ class HttpClient:
 
         last_status: int | None = None
         last_error = "no attempt made"
-        for attempt in range(self.max_retries + 1):
+        retries = 0 if once else self.max_retries
+        for attempt in range(retries + 1):
             delay = self.backoff_base * (2**attempt)
             self._throttle.wait(source, self._sleep)
             try:
@@ -204,7 +209,7 @@ class HttpClient:
                 delay = max(delay, _retry_after(resp) or 0.0)
                 if delay > MAX_RETRY_AFTER:
                     break  # retrying sooner than asked can get the key blocked
-            if attempt < self.max_retries:
+            if attempt < retries:
                 self._sleep(delay)
         raise SourceError(source, last_error, last_status)
 

@@ -27,8 +27,8 @@ from core.evidence import (
     same_person,
     scrub,
 )
-from core.http import SourceError
 from core.links import (
+    NO_FETCH,
     Link,
     collect_links,
     fetch_page,
@@ -56,6 +56,8 @@ ANGLES = (
     "work and personal pages: company teams, personal sites, blogs, directories, and "
     "site:linkedin.com/in by role, employer, and city",
 )
+# Without these words Exa answers a description of people with their profiles.
+OPEN_PAGES = "community pages, events, speaker lists and interviews about"
 POINTS = {"met": 1.0, "partial": 0.4, "mismatch": -0.3}
 TRUST = {"checked": 1.0, "record": 1.0, "page": 0.75, "open": 0.5}
 CONFIRMED = frozenset({"checked", "record"})
@@ -108,7 +110,7 @@ def _coverage(failed: Iterable[str], unkeyed: Iterable[str]) -> list[str]:
     if names := sorted(set(failed)):
         notes.append(f"No answer from {', '.join(names)}, so some results may be missing.")
     if names := sorted(set(unkeyed)):
-        notes.append(f"Searched through the web only, no key set: {', '.join(names)}.")
+        notes.append(f"Only the web search covers these, no key set: {', '.join(names)}.")
     return notes
 
 
@@ -116,8 +118,8 @@ def _leads(query: str) -> tuple[list[tuple[str, str]], list[str]]:
     """What Exa's free search finds, and a note when it did not answer."""
     try:
         return free_search(query), []
-    except (SourceError, ValueError) as exc:
-        log.info("no leads: %s", exc)
+    except Exception as exc:  # one odd answer must not lose the whole search
+        log.info("no leads: %s", type(exc).__name__)
         return [], _coverage([SOURCE_NAMES[SourceName.EXA]], [])
 
 
@@ -189,14 +191,15 @@ def _linkedin(urls: Iterable[str]) -> set[str]:
 
 
 def _same_candidate(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    """One person in both lists. Only a shared LinkedIn profile excuses a different spelling.
+    """One person in both lists. Only one LinkedIn of their own excuses a different spelling.
 
     Two colleagues can share a page, a company account, and all but one accent of their names.
     """
     if not names_agree(a["name"], b["name"]):
         return False
     one, two = _known_by(a), _known_by(b)
-    if one["linkedin"] & two["linkedin"]:
+    # A page both cite can be a colleague's profile, so it does not count here.
+    if _linkedin(a["profiles"]) & _linkedin(b["profiles"]):
         return True
     both = [k for k in one.keys() & two.keys() if one[k] and two[k]]
     if _spelled(a["name"]) != _spelled(b["name"]) or any(not one[k] & two[k] for k in both):
@@ -204,7 +207,7 @@ def _same_candidate(a: dict[str, Any], b: dict[str, Any]) -> bool:
     pages = [_keys([r["website"], *r["profiles"], *_cited(r)]) for r in (a, b)]
     orgs = a["organization"], b["organization"]
     other_org = all(orgs) and not (org_named(*orgs) or org_named(*reversed(orgs)))
-    return bool(both) or (bool(pages[0] & pages[1]) and not other_org)
+    return not other_org and (bool(both) or bool(pages[0] & pages[1]))
 
 
 def _spelled(name: str) -> str:
@@ -394,11 +397,13 @@ def _criteria(parsed: dict[str, Any]) -> Criteria | None:
 def _links(p: dict[str, Any]) -> list[dict[str, Any]]:
     found: list[Link] = []
     # Their own site may use a shorter spelling than the page that named them in full.
-    for name in (p["name"], *p["spellings"]):
+    names = (p["name"], *p["spellings"])
+    for name in names:
         try:
             found += collect_links(
-                name, p["website"], p["profiles"], listed=p["listed"], linked=p["linked"]
-            )
+                name, p["website"], p["profiles"], listed=p["listed"], linked=p["linked"],
+                spellings=names,
+            )  # fmt: skip
         except Exception as exc:  # one odd page must not lose the whole result
             log.warning("links failed: %s", type(exc).__name__)
     return [dataclasses.asdict(x) for x in strongest(found)]
@@ -446,12 +451,14 @@ def search(
     result["web_searches"] = profiles
 
     def leads() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-        # Profiles are searched without the background asked for, which would only match names.
-        queries = [description, *(f"category:people {q}" for q in profiles)]
+        # Profiles are searched without the background asked for, which would only match names, and
+        # without `like`, whose headline can name one.
+        wanted = " ".join(filter(None, (description, like)))
+        queries = [f"{OPEN_PAGES}: {wanted}", *(f"category:people {q}" for q in profiles)]
         with ThreadPoolExecutor(max_workers=2) as pool:
-            answers = list(pool.map(_leads, [" ".join(filter(None, (q, like))) for q in queries]))
+            answers = list(pool.map(_leads, queries))
         result["notes"] += dict.fromkeys(note for _, notes in answers for note in notes)
-        pages = [x for x in answers[0][0] if profile_link(x[0]) is None]
+        pages = [x for x in answers[0][0] if not on_host(x[0], NO_FETCH)]
         return pages, [x for found, _ in answers[1:] for x in found]
 
     def from_web() -> tuple[list[dict[str, Any]], int]:
@@ -606,7 +613,8 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
             videos = [
                 _hit_item(h, "record" if own else "open") for h in channel_videos(channel["url"])
             ]
-        except SourceError:
+        except Exception as exc:  # one odd feed must not lose the whole profile
+            log.info("no channel videos: %s", type(exc).__name__)
             notes += _coverage([SOURCE_NAMES[SourceName.YOUTUBE]], [])
             continue
         items = [*videos, *items] if own else [*items, *videos]

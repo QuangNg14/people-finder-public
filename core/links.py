@@ -86,6 +86,17 @@ _NOT_ACCOUNTS = frozenset(
 )  # fmt: skip
 
 
+# A bare youtube.com/name is a channel, except for the site's own pages.
+_YOUTUBE_PAGES = frozenset(
+    {
+        "attribution_link", "clip", "dashboard", "feeds", "get_video_info", "handle", "kids",
+        "library", "logout", "movies", "music", "my_videos", "new", "news", "paid_memberships",
+        "player_api", "post", "press", "signin", "source", "sports", "subscription_center",
+        "subscription_manager", "t", "upload", "verify", "yt",
+    }
+)  # fmt: skip
+
+
 @dataclass(frozen=True, slots=True)
 class Link:
     platform: str
@@ -132,6 +143,10 @@ def profile_link(url: str) -> Link | None:
         found = pattern.fullmatch(path)
         if found is None or found[1].lower() in _NOT_ACCOUNTS:
             return None
+        if platform == "youtube" and path == f"/{found[1]}":
+            own_page = found[1].lower() in _YOUTUBE_PAGES
+            if own_page or _host(url) not in ("youtube.com", "m.youtube.com"):
+                return None
         handle = unicodedata.normalize("NFC", unquote(found[1]))
         # Country hosts and tracking parameters are dropped so one account is one link.
         site = host if platform in ("podcast", "bluesky", "github", "x") else f"www.{host}"
@@ -380,6 +395,7 @@ def collect_links(
     profiles: Iterable[str],
     listed: Mapping[str, str] | None = None,
     linked: Mapping[str, str] | None = None,
+    spellings: Iterable[str] = (),
 ) -> list[Link]:
     """Every account found for one person, each with how it was found, strongest first.
 
@@ -425,12 +441,13 @@ def collect_links(
             # A company page can carry the founder's name and still not be the founder's account.
             found.remove(github)
     best = strongest(found)
-    pages = set((linked or {}).values())
+    pages, names = set((linked or {}).values()), (name, *spellings)
     hosts = [
         x
         for x in best
         if x.platform == "linkedin" and x.basis == "site" and x.found_on in pages
-        if x.handle.lower() not in searched and not handle_matches(x.handle, name)
+        if x.handle.lower() not in searched
+        if not any(handle_matches(x.handle, n) for n in names)
     ]
     # A page about them may link its host's LinkedIn, so any other one comes before it.
     others = any(x.platform == "linkedin" and x not in hosts for x in best)

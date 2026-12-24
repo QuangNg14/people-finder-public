@@ -47,6 +47,8 @@ def public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
         ("https://www.youtube.com/@LanExample", "youtube", "LanExample"),
         ("https://www.youtube.com/channel/UC123", "youtube", "UC123"),
         ("https://www.youtube.com/lanexample", "youtube", "lanexample"),
+        ("https://m.youtube.com/lanexample", "youtube", "lanexample"),
+        ("https://music.youtube.com/channel/UC123", "youtube", "UC123"),
         ("https://www.tiktok.com/@lanexample", "tiktok", "lanexample"),
         ("https://github.com/lanexample", "github", "lanexample"),
         ("https://podcasts.apple.com/us/podcast/lan-talks/id123", "podcast", "id123"),
@@ -74,6 +76,11 @@ def test_profile_urls_are_recognised(url: str, platform: str, handle: str) -> No
         "https://www.youtube.com/results?search_query=lan",
         "https://www.youtube.com/embed/abc",
         "https://www.youtube.com/@lan/videos",
+        "https://www.youtube.com/subscription_center?add_user=lan",
+        "https://www.youtube.com/player_api",
+        "https://www.youtube.com/signin",
+        "https://www.youtube.com/upload",
+        "https://music.youtube.com/library",
         "https://github.com/lan/repo",
         "https://github.com/features",
         "https://notlinkedin.com/in/lan",
@@ -470,6 +477,15 @@ def test_an_account_only_in_page_data_is_never_called_their_own() -> None:
     html = '<script>{"comments":[{"by":"https://www.facebook.com/lan.example.77"}]}</script>'
     (link,) = own_links(html, SITE, "Lan Example")
     assert link.basis == "site"
+
+
+def test_a_host_stays_out_whichever_spelling_is_looked_up() -> None:
+    linked = {"https://www.linkedin.com/in/show-host": "https://show.example/1",
+              "https://www.linkedin.com/in/lan-nguyen-thi": "https://talk.example/2"}  # fmt: skip
+    names = ("Lan Nguyen Thi", "Nguyen Lan")
+    for name in names:
+        found = collect_links(name, None, [], linked=linked, spellings=names)
+        assert [x.handle for x in found] == ["lan-nguyen-thi"]
 
 
 def test_a_hosts_profile_does_not_stand_beside_the_guests_own() -> None:

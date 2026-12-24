@@ -90,3 +90,20 @@ def test_a_refused_free_search_is_a_failure_not_an_empty_answer(answer: httpx.Re
     respx.post(FREE_API).mock(return_value=answer)
     with pytest.raises(SourceError):
         free_search("x")
+
+
+@respx.mock
+@pytest.mark.parametrize("mark", ["\u2028", "\u0085"])
+def test_an_unusual_line_break_does_not_lose_the_answer(mark: str) -> None:
+    text = f"Title: A\nURL: https://a.example/1\nLan{mark}Example"
+    data = json.dumps({"result": {"content": [{"text": text}]}}, ensure_ascii=False)
+    respx.post(FREE_API).mock(return_value=httpx.Response(200, text=f"data: {data}\n\n"))
+    assert [url for url, _ in free_search("x")] == ["https://a.example/1"]
+
+
+@respx.mock
+def test_a_busy_free_search_is_asked_only_once(http: HttpClient) -> None:
+    route = respx.post(FREE_API).mock(return_value=httpx.Response(429))
+    with pytest.raises(SourceError):
+        free_search("x")
+    assert route.call_count == 1

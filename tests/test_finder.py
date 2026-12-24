@@ -268,11 +268,49 @@ def test_profiles_are_never_searched_by_nationality(world: dict[str, Any]) -> No
     world["leads"] = [(lan, "Lan"), (team, "Team")]
     finder.search("Vietnamese product managers in Singapore")
     assert sorted(world["free"]) == [
-        "Vietnamese product managers in Singapore",
         "category:people based in Singapore, product manager",
+        "community pages, events, speaker lists and interviews about: "
+        "Vietnamese product managers in Singapore",
     ]
     given = {kw["angle"]: [url for url, _ in kw["leads"]] for _, _, kw in world["asked"]}
     assert given == {finder.ANGLES[0]: [team], finder.ANGLES[1]: [lan, team]}
+
+
+def test_a_similar_persons_background_never_reaches_the_profile_search(
+    world: dict[str, Any],
+) -> None:
+    finder.search("founders in Vietnam", like="President, Example Vietnamese Association")
+    profiles, pages = sorted(world["free"])
+    assert "Association" not in profiles and pages.endswith("Example Vietnamese Association")
+
+
+@pytest.mark.parametrize("path", [
+    "linkedin.com/in/lan-example/details/experience", "linkedin.com/posts/lan-example_hello-1",
+    "facebook.com/people/Lan-Example/100",
+])  # fmt: skip
+def test_social_pages_found_by_the_open_question_are_not_passed_on(
+    world: dict[str, Any], path: str
+) -> None:
+    world["leads"] = [(f"https://www.{path}", "Lan"), (TEAM, "Team")]
+    finder.search("founders in Vietnam")
+    given = {kw["angle"]: [url for url, _ in kw["leads"]] for _, _, kw in world["asked"]}
+    assert given[finder.ANGLES[0]] == [TEAM]
+
+
+@pytest.mark.parametrize("error", [TypeError("null text"), AttributeError("a list")])
+def test_an_odd_answer_from_the_free_search_loses_nothing_else(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    world["leads"] = error
+    world["people"] = [_candidate("Lan Example", "co-founder of Example Tools")]
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
+    note = "No answer from Exa, so some results may be missing."
+    r = finder.search("x")
+    assert (len(r["people"]), r["notes"]) == (1, [note])
+    nothing = {"website": "", "profiles": [], "items": []}
+    monkeypatch.setattr(finder, "web_content", lambda *_, **__: nothing)
+    monkeypatch.setattr(finder, "run_sources", lambda *_: [])
+    assert finder.profile({"name": "Lan Example"})["notes"] == [note]
 
 
 def test_a_busy_free_search_is_mentioned_once_and_loses_nothing_else(world: dict[str, Any]) -> None:
@@ -497,6 +535,45 @@ def test_a_shared_company_account_does_not_join_similar_names(
     assert {(p["name"], p["note"]) for p in people} == {("Nguyễn Anh", ""), ("Nguyễn Tuấn Anh", "")}
 
 
+def test_a_colleagues_linkedin_that_both_cite_does_not_join_them(world: dict[str, Any]) -> None:
+    founder = LINKEDIN + "nguyen-anh-example"
+    world["people"] = [_candidate("Nguyễn Anh", "co-founder of Example Tools", url=founder)]
+    world["more"] = [_candidate("Nguyễn Tuấn Anh", "works with the founder", url=founder)]
+    names = {p["name"] for p in finder.search("x")["people"]}
+    assert names == {"Nguyễn Anh", "Nguyễn Tuấn Anh"}
+
+
+def test_one_community_account_does_not_join_people_with_different_employers(
+    world: dict[str, Any],
+) -> None:
+    group, quote = ["https://www.facebook.com/examplecommunity"], "speaker at Example Day"
+    world["people"] = [_candidate("Minh Sample", quote, profiles=group)]
+    world["more"] = [
+        _candidate("Minh Sample", quote, profiles=group, organization="Sample Hospital")
+    ]
+    world["pages"][TEAM] = _team("Minh Sample is a speaker at Example Day.")
+    people = finder.search("x")["people"]
+    assert [p["note"] for p in people] == [
+        "May be the same person as Minh Sample in this list."
+    ] * 2
+
+
+def test_every_spelling_is_known_when_accounts_are_looked_up(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[Any] = []
+
+    def collect(name: str, *_: Any, **kw: Any) -> list[Link]:
+        asked.append((name, kw["spellings"]))
+        return []
+
+    monkeypatch.setattr(finder, "collect_links", collect)
+    finder._links({"name": "Lan Nguyen Thi", "spellings": ["Nguyen Lan"], "website": "",
+                   "profiles": [], "listed": {}, "linked": {}})  # fmt: skip
+    both = ("Lan Nguyen Thi", "Nguyen Lan")
+    assert asked == [("Lan Nguyen Thi", both), ("Nguyen Lan", both)]
+
+
 def test_linkedin_profiles_that_are_only_cited_tell_people_apart(world: dict[str, Any]) -> None:
     quote = "co-founder of Example Tools"
     first, second = _candidate("Minh Sample", quote), _candidate("Minh Sample", quote)
@@ -688,7 +765,7 @@ def test_profile_content_must_name_the_person(
     assert r["links"][0]["platform"] == "linkedin"
     assert r["notes"] == [
         "No answer from Apple Podcasts, so some results may be missing.",
-        "Searched through the web only, no key set: YouTube.",
+        "Only the web search covers these, no key set: YouTube.",
     ]
 
 
@@ -731,11 +808,12 @@ def test_the_latest_videos_come_from_their_channel(
     ]  # fmt: skip
 
 
+@pytest.mark.parametrize("error", [SourceError("youtube", "HTTP 404"), LookupError("encoding")])
 def test_a_channel_that_does_not_answer_is_mentioned(
-    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch, error: Exception
 ) -> None:
     def gone(_: str) -> list[Hit]:
-        raise SourceError("youtube", "HTTP 404")
+        raise error
 
     nothing = {"website": "", "profiles": [], "items": []}
     monkeypatch.setattr(finder, "web_content", lambda *_, **__: nothing)

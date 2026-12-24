@@ -39,7 +39,9 @@ OWN_SEARCHES = {
     "threads": "https://www.threads.com/search?serp_type=default&filter=profiles&q=",
     "x": "https://x.com/search?f=user&q=",
     "youtube": "https://www.youtube.com/results?search_query=",
-    "google": "https://www.google.com/search?q=podcast+OR+interview+OR+talk+",
+    # One page for every network, so none of them has to be opened to see who is there.
+    "google": "https://www.google.com/search?q=site%3Alinkedin.com%2Fin+OR+site%3Afacebook.com"
+    "+OR+site%3Ainstagram.com+OR+site%3Athreads.com+OR+site%3Ax.com+",
 }
 
 # Also a mistyped id, but not a name such as "P-Thanh Example".
@@ -140,7 +142,7 @@ def person_content(person: str, headline: str = "", website: str = "") -> dict[s
     elif own_website(site):
         about["website"] = site
     elif site:
-        unused = [f"{site} was not used, because it is not a personal site or profile."]
+        unused = ["The website given was not used: it is not a personal site or profile."]
     request = f"What {about['name']} has published, and their public accounts. {about['headline']}"
     declined = "" if known else refusal(request)
     if declined:
