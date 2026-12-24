@@ -6,6 +6,7 @@ repeating what is known. Nothing is saved, and closing the session forgets them.
 
 from __future__ import annotations
 
+import re
 import threading
 import uuid
 from collections import OrderedDict
@@ -13,7 +14,7 @@ from collections.abc import Sequence
 from typing import Any
 from urllib.parse import quote
 
-from core.finder import profile, refusal, search
+from core.finder import own_website, profile, refusal, search
 from core.links import profile_link
 
 MAX_DESCRIPTION = 2000
@@ -40,6 +41,8 @@ OWN_SEARCHES = {
     "youtube": "https://www.youtube.com/results?search_query=",
 }
 
+# Also a mistyped id, but not a name such as "P-Thanh Example".
+_LIKE_ID = re.compile(r"p-(?:\S*|[0-9a-f\s]*)")
 _people: OrderedDict[str, dict[str, Any]] = OrderedDict()
 _lock = threading.Lock()
 
@@ -57,7 +60,7 @@ def _remember(person: dict[str, Any]) -> str:
 def _recall(key: str) -> dict[str, Any] | None:
     """The person behind an id, or None when this is not an id."""
     key = key.strip().lower()
-    if not key.startswith("p-"):
+    if not _LIKE_ID.fullmatch(key):
         return None
     with _lock:
         person = _people.get(key)
@@ -132,10 +135,13 @@ def person_content(person: str, headline: str = "", website: str = "") -> dict[s
     site = website.strip()
     if site and "://" not in site:
         site = f"https://{site}"
+    unused = []
     if profile_link(site):
         about["profiles"] = [*(about.get("profiles") or []), site]
-    else:
-        about["website"] = site or about["website"]
+    elif own_website(site):
+        about["website"] = site
+    elif site:
+        unused = [f"{site} was not used, because it is not a personal site or profile."]
     request = f"What {about['name']} has published, and their public accounts. {about['headline']}"
     declined = "" if known else refusal(request)
     if declined:
@@ -153,5 +159,5 @@ def person_content(person: str, headline: str = "", website: str = "") -> dict[s
             for i in found["items"]
         ],
         "search_in_your_own_accounts": {k: v + quote(name) for k, v in OWN_SEARCHES.items()},
-        "notes": found["notes"],
+        "notes": [*unused, *found["notes"]],
     }

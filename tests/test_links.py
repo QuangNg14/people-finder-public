@@ -476,3 +476,21 @@ def test_a_hosts_profile_does_not_stand_beside_the_guests_own() -> None:
     assert [x.handle for x in found] == ["lx-real"]
     (only,) = collect_links("Lan Example", None, [], linked={host: show})
     assert only.basis == "site"
+    found = collect_links("Lan Example", None, [], listed={guest: SITE}, linked={host: show})
+    assert [(x.handle, x.basis) for x in found] == [("lx-real", "own")]
+
+
+def test_a_credit_on_their_site_does_not_hide_their_real_github(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    html = "<title>Lan Example</title><script>/* by https://github.com/credit-dev */</script>"
+    accounts = {
+        "credit-dev": ({"name": "Minh Sample"}, []),
+        "lx": ({"name": "Lan Example", "blog": SITE}, ["https://www.linkedin.com/in/lx-99"]),
+    }
+    monkeypatch.setattr("core.links.fetch_page", lambda _: read_page(SITE, html))
+    monkeypatch.setattr("core.links._github_accounts", accounts.__getitem__)
+    found = {
+        x.handle: x.basis for x in collect_links("Lan Example", SITE, ["https://github.com/lx"])
+    }
+    assert (found["lx"], found["lx-99"]) == ("own", "own")

@@ -45,6 +45,7 @@ BASIS_ORDER: dict[Basis, int] = {"own": 0, "site": 1, "search": 2}
 USER_AGENT = "Mozilla/5.0 (compatible; people-finder/0.1)"
 MAX_BYTES = 2_000_000
 MAX_REDIRECTS = 5
+MAX_GITHUB = 3
 PAGE_TIMEOUT = 10.0
 PAGE_DEADLINE = 20.0  # the timeout above is per read, so a trickle would never end
 
@@ -396,22 +397,20 @@ def collect_links(
         for url, record in (listed or {}).items()
         if (link := profile_link(url))
     ]
-    # A page about them may link its host's LinkedIn, so one found for them comes before it.
-    linkedin = {x.handle.lower() for x in found if x.platform == "linkedin"}
+    searched = {x.handle.lower() for x in found if x.platform == "linkedin"}
     found += [
         replace(link, basis="site", found_on=page)
         for url, page in (linked or {}).items()
         if (link := profile_link(url))
-        if link.platform != "linkedin"
-        or not linkedin
-        or link.handle.lower() in linkedin
-        or handle_matches(link.handle, name)
     ]
     known = [x.handle for x in found if x.basis == "own"]
     if website and not on_host(website, NO_FETCH):
         found += _site_links(name, website, known)
-    github = next((x for x in sorted(found, key=_strength) if x.platform == "github"), None)
-    if github:
+    tried: set[str] = set()
+    for github in sorted((x for x in found if x.platform == "github"), key=_strength):
+        if github.handle.lower() in tried or len(tried) == MAX_GITHUB:
+            continue
+        tried.add(github.handle.lower())
         payload, accounts = _github_accounts(github.handle)
         on_github = str(payload.get("name") or "")
         if names_agree(name, on_github):
@@ -426,9 +425,25 @@ def collect_links(
                 for url in urls
                 if (link := profile_link(url))
             ]
-        elif on_github and github.found_on == github.url:
+            break
+        if on_github and github.found_on == github.url:
             # A company page can carry the founder's name and still not be the founder's account.
             found.remove(github)
+    best = strongest(found)
+    pages = set((linked or {}).values())
+    hosts = [
+        x
+        for x in best
+        if x.platform == "linkedin" and x.basis == "site" and x.found_on in pages
+        if x.handle.lower() not in searched and not handle_matches(x.handle, name)
+    ]
+    # A page about them may link its host's LinkedIn, so any other one comes before it.
+    others = any(x.platform == "linkedin" and x not in hosts for x in best)
+    return [x for x in best if not (others and x in hosts)]
+
+
+def strongest(found: Iterable[Link]) -> list[Link]:
+    """Each account once, by its best evidence."""
     best: dict[tuple[str, str], Link] = {}
     for link in sorted(found, key=_strength):
         best.setdefault((link.platform, link.handle.lower()), link)

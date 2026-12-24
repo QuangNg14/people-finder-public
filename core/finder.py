@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import unicodedata
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from itertools import combinations
 from typing import Any
 
 from core.ask import ClaudeError, parse_description, web_content, web_people
@@ -26,12 +28,14 @@ from core.evidence import (
     scrub,
 )
 from core.links import (
+    Link,
     collect_links,
     fetch_page,
     on_host,
     page_accounts,
     page_key,
     profile_link,
+    strongest,
 )
 from core.models import Hit, SourceName, SourceQuery
 from core.people import Criteria, PeopleResult, Person, find_people, web_queries
@@ -81,7 +85,7 @@ def _is_web(url: str) -> bool:
     return url.startswith(("https://", "http://")) and not on_host(url, CONTACT_HOSTS)
 
 
-def _website(url: str) -> str:
+def own_website(url: str) -> str:
     """A personal site as a plain web link, or nothing."""
     if not _is_web(url) or profile_link(url):
         return ""
@@ -136,6 +140,7 @@ def _person(name: str, traits: list[dict[str, Any]], **over: Any) -> dict[str, A
     return {
         "name": name,
         "aliases": [],
+        "spellings": [],
         "headline": "",
         "organization": "",
         "note": "",
@@ -159,36 +164,56 @@ def _keys(urls: Iterable[str]) -> set[str]:
 
 def _known_by(raw: dict[str, Any]) -> dict[str, set[str]]:
     """What tells two people with one name apart: their site, and their handle on each network."""
-    out = {"site": _keys([raw["website"]])}
+    out = {"site": _keys([raw["website"]]), "linkedin": _linkedin([*raw["profiles"], *_cited(raw)])}
     for link in filter(None, map(profile_link, raw["profiles"])):
         if link.platform != "podcast":  # one person can host several shows
             out.setdefault(link.platform, set()).add(link.handle.lower())
     return out
 
 
+def _linkedin(urls: Iterable[str]) -> set[str]:
+    return {key for key in _keys(urls) if key.startswith("linkedin:")}
+
+
 def _same_candidate(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    """One person in both lists. The less they share, the more the rest has to agree."""
-    if not (names_match(a["name"], b["name"]) and names_agree(a["name"], b["name"])):
+    """One person in both lists. Only a shared LinkedIn profile excuses a different spelling.
+
+    Two colleagues can share a page, a company account, and all but one accent of their names.
+    """
+    if not names_agree(a["name"], b["name"]):
         return False
     one, two = _known_by(a), _known_by(b)
+    if one["linkedin"] & two["linkedin"]:
+        return True
     both = [k for k in one.keys() & two.keys() if one[k] and two[k]]
-    shared = {k for k in both if one[k] & two[k]}
-    differ = set(both) - shared
-    if shared - {"site"}:
-        return not differ & {"site", "linkedin"}
-    if fold(a["name"]) != fold(b["name"]):
+    if _spelled(a["name"]) != _spelled(b["name"]) or any(not one[k] & two[k] for k in both):
         return False
-    if shared:
-        return "linkedin" not in differ
-    # Many people stand on one speakers page, two of them maybe with one name.
     pages = [_keys([r["website"], *r["profiles"], *_cited(r)]) for r in (a, b)]
     orgs = a["organization"], b["organization"]
     other_org = all(orgs) and not (org_named(*orgs) or org_named(*reversed(orgs)))
-    return bool(pages[0] & pages[1]) and not differ and not other_org
+    return bool(both) or (bool(pages[0] & pages[1]) and not other_org)
+
+
+def _spelled(name: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", name).casefold().split())
+
+
+def _note_namesakes(people: list[dict[str, Any]]) -> None:
+    """Say when two entries may be one person, since joining them wrongly would be worse."""
+    for p, q in combinations(people, 2):
+        words = [sorted(fold(x["name"]).split()) for x in (p, q)]
+        mine, theirs = (_linkedin([*x["profiles"], *_cited(x)]) for x in (p, q))
+        if words[0] != words[1] or not names_agree(p["name"], q["name"]):
+            continue
+        if mine and theirs and not mine & theirs:
+            continue
+        for one, other in ((p, q), (q, p)):
+            hint = f"May be the same person as {other['name']} in this list."
+            one["note"] = f"{one['note']} {hint}".strip()
 
 
 def _cited(raw: dict[str, Any]) -> list[str]:
-    return [t["source_url"] for t in raw["traits"]]
+    return [t["source_url"] or "" for t in raw["traits"]]
 
 
 def _join(lists: Iterable[list[dict[str, Any]]]) -> list[dict[str, Any]]:
@@ -241,12 +266,8 @@ def _from_web(
         shown = traits[at]
         if TRUST.get(check, 0.0) > TRUST.get(shown["check"], 0.0):
             traits[at] = claim
-        elif {check, shown["check"]} <= CONFIRMED and (
-            {t["status"], shown["status"]} == {"met", "mismatch"}
-        ):
-            doubts.append(
-                f'Pages disagree on "{labels[at]}": another says "{claim["evidence"]}" ({url}).'
-            )
+        elif {check, shown["check"]} <= CONFIRMED and t["status"] != shown["status"]:
+            doubts.append(f'On "{labels[at]}", another page says "{claim["evidence"]}" ({url}).')
     if not name or all(t["status"] == "unknown" for t in traits):
         return None
     # A GitHub profile under their name that carries the quote is theirs, and so is what it lists.
@@ -266,13 +287,14 @@ def _from_web(
         name,
         traits,
         aliases=list(dict.fromkeys(scrub(a) for a in raw["aliases"])),
+        spellings=sorted({scrub(n) for n in spellings} - {name}),
         headline=scrub(raw["headline"]),
         organization=scrub(raw["organization"]),
         note=" ".join(filter(None, doubts)),
         listed=github,
         linked=linked,
         location=scrub(raw["location"]),
-        website=_website(raw["website"]),
+        website=own_website(raw["website"]),
         profiles=[u for u in raw["profiles"] if profile_link(u)],
     )
 
@@ -295,7 +317,7 @@ def _from_registry(p: Person) -> dict[str, Any]:
         for u in h.payload.get("links") or []
         if _is_web(str(u))
     }
-    website = next((u for u in listed if _website(u) and not profile_link(u)), "")
+    website = next((u for u in listed if own_website(u) and not profile_link(u)), "")
     return _person(
         p.entity.display_name,
         traits,
@@ -357,14 +379,16 @@ def _criteria(parsed: dict[str, Any]) -> Criteria | None:
 
 
 def _links(p: dict[str, Any]) -> list[dict[str, Any]]:
-    try:
-        found = collect_links(
-            p["name"], p["website"], p["profiles"], listed=p["listed"], linked=p["linked"]
-        )
-    except Exception as exc:  # one odd page must not lose the whole result
-        log.warning("links failed: %s", type(exc).__name__)
-        found = []
-    return [dataclasses.asdict(x) for x in found]
+    found: list[Link] = []
+    # Their own site may use a shorter spelling than the page that named them in full.
+    for name in (p["name"], *p["spellings"]):
+        try:
+            found += collect_links(
+                name, p["website"], p["profiles"], listed=p["listed"], linked=p["linked"]
+            )
+        except Exception as exc:  # one odd page must not lose the whole result
+            log.warning("links failed: %s", type(exc).__name__)
+    return [dataclasses.asdict(x) for x in strongest(found)]
 
 
 def _refusal(parsed: dict[str, Any]) -> str:
@@ -455,6 +479,7 @@ def search(
     if (more := len(people) - MAX_PEOPLE) > 0:
         result["notes"].append(f"{more} more people matched less well and are not shown.")
     people = people[:MAX_PEOPLE]
+    _note_namesakes(people)
     progress(f"Collecting the accounts {len(people)} people list")
     with ThreadPoolExecutor(max_workers=PAGE_WORKERS) as pool:
         for p, links in zip(people, pool.map(_links, people), strict=True):
@@ -507,7 +532,7 @@ def _by_name(name: str) -> tuple[list[dict[str, Any]], list[str]]:
 
 def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict[str, Any]:
     """What one person published, plus any further accounts, newest first."""
-    name, website = str(person["name"]), _website(str(person.get("website") or ""))
+    name, website = str(person["name"]), own_website(str(person.get("website") or ""))
     aliases = [str(a) for a in person.get("aliases") or []]
     org = str(person.get("organization") or "")
     notes: list[str] = []
@@ -544,12 +569,12 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
         if key := page_key(item["url"]):
             unique.setdefault(key, item)
     progress("Collecting their accounts")
-    website = website or _website(found_site)
+    website = website or own_website(found_site)
     listed = dict(person.get("listed") or {})
     linked = dict(person.get("linked") or {})
     links = _links(
         {"name": name, "website": website, "profiles": profiles, "listed": listed,
-         "linked": linked}
+         "linked": linked, "spellings": person.get("spellings") or []}
     )  # fmt: skip
     ordered = sorted(unique.values(), key=lambda i: str(i["date"]), reverse=True)
     return {"name": name, "website": website, "links": links, "items": ordered, "notes": notes}

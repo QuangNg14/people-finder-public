@@ -411,11 +411,94 @@ def test_similar_names_on_one_page_stay_two_people(
     assert {p["name"] for p in finder.search("x")["people"]} == {first, second}
 
 
-def test_one_name_written_with_and_without_accents_is_one_person(world: dict[str, Any]) -> None:
-    world["people"] = [_candidate("Nguyen Van Hung", "co-founder of Example Tools")]
-    world["more"] = [_candidate("Nguyễn Văn Hùng", "co-founder of Example Tools")]
-    world["pages"][TEAM] = _team("Nguyễn Văn Hùng is co-founder of Example Tools.")
+LINKEDIN = "https://www.linkedin.com/in/"
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("Nguyen Van Hung", "Nguyễn Văn Hùng"),
+        ("Lan Nguyen", "Nguyễn Lan"),
+        ("L. Example", "Lan Example"),
+    ],
+)
+def test_one_linkedin_profile_joins_two_spellings(
+    world: dict[str, Any], first: str, second: str
+) -> None:
+    quote, lan = "co-founder of Example Tools", [LINKEDIN + "lan-99"]
+    world["people"] = [_candidate(first, quote, profiles=lan, website="https://lan.example.org")]
+    world["more"] = [
+        _candidate(second, quote, profiles=lan, website="https://lan.example.org/about")
+    ]
+    world["pages"][TEAM] = _team(f"{second} is co-founder of Example Tools.")
     assert len(finder.search("x")["people"]) == 1
+
+
+def test_a_shared_page_with_another_spelling_is_shown_twice_and_said(
+    world: dict[str, Any],
+) -> None:
+    # The page may also name Nguyễn Văn Hưng, and the plain spelling fits both.
+    quote = "co-founder of Example Tools"
+    world["people"] = [_candidate("Nguyen Van Hung", quote, note="Old page.")]
+    world["more"] = [_candidate("Nguyễn Văn Hùng", quote)]
+    world["pages"][TEAM] = _team("Nguyễn Văn Hùng is co-founder of Example Tools.")
+    notes = {p["name"]: p["note"] for p in finder.search("x")["people"]}
+    assert notes == {
+        "Nguyen Van Hung": "Old page. May be the same person as Nguyễn Văn Hùng in this list.",
+        "Nguyễn Văn Hùng": "May be the same person as Nguyen Van Hung in this list.",
+    }
+
+
+@pytest.mark.parametrize(
+    "shared",
+    ["https://www.facebook.com/exampletools", "https://www.youtube.com/@exampleshow"],
+)
+def test_a_shared_company_account_does_not_join_similar_names(
+    world: dict[str, Any], shared: str
+) -> None:
+    world["people"] = [_candidate("Nguyễn Anh", "co-founder of Example Tools", profiles=[shared])]
+    world["more"] = [_candidate("Nguyễn Tuấn Anh", "designer of Example Tools", profiles=[shared])]
+    world["pages"][TEAM] = _team(
+        "Nguyễn Anh is co-founder of Example Tools. Nguyễn Tuấn Anh is designer of Example Tools."
+    )
+    people = finder.search("x")["people"]
+    assert {(p["name"], p["note"]) for p in people} == {("Nguyễn Anh", ""), ("Nguyễn Tuấn Anh", "")}
+
+
+def test_linkedin_profiles_that_are_only_cited_tell_people_apart(world: dict[str, Any]) -> None:
+    quote = "co-founder of Example Tools"
+    first, second = _candidate("Minh Sample", quote), _candidate("Minh Sample", quote)
+    for person, handle in ((first, "minh-1"), (second, "minh-2")):
+        person["traits"].append(
+            {"trait": 2, "status": "met", "quote": "Hanoi", "source_url": LINKEDIN + handle}
+        )
+    world |= {"people": [first], "more": [second]}
+    world["pages"][TEAM] = _team("Minh Sample is co-founder of Example Tools.")
+    people = finder.search("x")["people"]
+    assert [p["note"] for p in people] == ["", ""]
+
+
+def test_accounts_are_looked_up_under_every_spelling(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mine = Link("x", "https://x.com/nlan", "nlan", "own", "https://lan.example.org")
+
+    def collect(name: str, *_: Any, **__: Any) -> list[Link]:
+        weak = Link("x", "https://x.com/nlan", "nlan", "search")
+        return [mine] if name == "Nguyen Lan" else [weak]
+
+    monkeypatch.setattr(finder, "collect_links", collect)
+    quote, lan = "co-founder of Example Tools", [LINKEDIN + "lan-99"]
+    world["people"] = [_candidate("Nguyen Lan", quote, profiles=lan)]
+    world["more"] = [_candidate("Nguyen Thi Lan", quote, profiles=lan)]
+    world["pages"][TEAM] = _team("Nguyen Lan is co-founder of Example Tools.")
+    (p,) = finder.search("x")["people"]
+    assert [(x["handle"], x["basis"]) for x in p["links"]] == [("nlan", "own")]
+    monkeypatch.setattr(finder, "web_content", lambda *_: {"items": [], "website": "",
+                                                           "profiles": []})  # fmt: skip
+    monkeypatch.setattr(finder, "_identified", lambda _: ([], []))
+    monkeypatch.setattr(finder, "_by_name", lambda _: ([], []))
+    assert [x["basis"] for x in finder.profile(p)["links"]] == ["own"]
 
 
 @pytest.mark.parametrize("over", [{"organization": "Sample Hospital"}, {"organization": ""}])
@@ -466,11 +549,14 @@ def test_joining_two_spellings_keeps_what_each_page_confirms(
     assert (p["name"], p["confirmed"]) == (second, 2)
 
 
+@pytest.mark.parametrize("status", ["mismatch", "partial"])
 @pytest.mark.parametrize("swapped", [False, True])
-def test_pages_that_disagree_are_both_mentioned(world: dict[str, Any], swapped: bool) -> None:
+def test_pages_that_differ_are_both_mentioned(
+    world: dict[str, Any], swapped: bool, status: str
+) -> None:
     talk, lan = "https://events.example.net/talk", ["https://www.linkedin.com/in/lan-example"]
     no = _candidate("Lan Example", "based in Singapore since 2019", profiles=lan)
-    no["traits"][0] |= {"trait": 2, "status": "mismatch"}
+    no["traits"][0] |= {"trait": 2, "status": status}
     yes = _candidate("Lan Example", "based in Hanoi since 2026", url=talk, profiles=lan)
     yes["traits"][0]["trait"] = 2
     world |= {"people": [yes], "more": [no]} if swapped else {"people": [no], "more": [yes]}
@@ -480,7 +566,7 @@ def test_pages_that_disagree_are_both_mentioned(world: dict[str, Any], swapped: 
     (p,) = finder.search("x")["people"]
     shown, other = ("Hanoi", "Singapore") if swapped else ("Singapore", "Hanoi")
     assert shown in p["traits"][1]["evidence"]
-    assert "disagree" in p["note"] and other in p["note"]
+    assert "another page says" in p["note"] and other in p["note"]
 
 
 def test_people_beyond_the_limit_are_counted(world: dict[str, Any]) -> None:

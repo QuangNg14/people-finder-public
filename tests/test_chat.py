@@ -136,6 +136,24 @@ def test_what_the_user_adds_about_someone_found_is_used(asked: list[Any]) -> Non
     assert asked[-1] == LAN
 
 
+@pytest.mark.parametrize(
+    "page",
+    ["https://www.linkedin.com/company/example-tools", "https://www.youtube.com/watch?v=abc"],
+)
+def test_a_page_that_is_not_their_site_never_replaces_it(asked: list[Any], page: str) -> None:
+    (p,) = chat.search_people("founders in Hanoi")["people"]
+    out = chat.person_content(p["id"], website=page)
+    assert asked[-1] == LAN
+    assert any(page in n for n in out["notes"])
+
+
+def test_words_that_start_like_an_id_are_not_one(asked: list[Any]) -> None:
+    chat.person_content("P-Thanh Example")
+    assert asked[-1]["name"] == "P-Thanh Example"
+    chat.search_people("founders in Hanoi", like="P-12 school founder in Hanoi")
+    assert asked[-1][1]["like"] == "P-12 school founder in Hanoi"
+
+
 def test_ids_can_be_left_out_of_a_new_search(asked: list[Any]) -> None:
     (p,) = chat.search_people("founders in Hanoi")["people"]
     chat.search_people("founders in Hanoi", exclude=[p["id"], "Minh Sample"])
