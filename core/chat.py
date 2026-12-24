@@ -36,9 +36,10 @@ OWN_SEARCHES = {
     "linkedin": "https://www.linkedin.com/search/results/people/?keywords=",
     "facebook": "https://www.facebook.com/search/people/?q=",
     "instagram": "https://www.google.com/search?q=site%3Ainstagram.com+",
-    "threads": "https://www.threads.com/search?q=",
+    "threads": "https://www.threads.com/search?serp_type=default&filter=profiles&q=",
     "x": "https://x.com/search?f=user&q=",
     "youtube": "https://www.youtube.com/results?search_query=",
+    "google": "https://www.google.com/search?q=podcast+OR+interview+OR+talk+",
 }
 
 # Also a mistyped id, but not a name such as "P-Thanh Example".
@@ -118,6 +119,7 @@ def search_people(
         "declined": found["declined"],
         "people": [_card(p) for p in found["people"]],
         "dropped_without_evidence": found["not_confirmed"],
+        "search_in_your_own_accounts": {k: f"{v}NAME" for k, v in OWN_SEARCHES.items()},
         "notes": found["notes"],
     }
 

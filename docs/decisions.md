@@ -347,7 +347,7 @@ Proposed but not decided: D23, an opt-in "ask my work" chat for claimed pages on
 
 ---
 
-## D24. The local page uses Claude's web search, and never drives a signed-in social account
+## D24. The local page uses Claude's web search, and code never drives a signed-in social account
 
 **2026-12-24.** `serve` runs a page on localhost. The local `claude` command turns a description into
 traits and searches the open web with `WebSearch` and `WebFetch` only (no files, shell or connectors,
@@ -367,7 +367,10 @@ scrapes or automates it, Meta's terms cover collection while signed in, and X ba
 language model also invents plausible links: in the first trial it guessed one X address and
 misspelled one YouTube channel.
 
-**Rejected:** automating the owner's signed-in browser, or an MCP server that reuses a LinkedIn
+D26 later lets a Claude chat read results pages in the owner's own Chrome. This page and the MCP server
+still never do.
+
+**Rejected:** automating the owner's signed-in browser from code, or an MCP server that reuses a LinkedIn
 session (account loss); username hunters such as Sherlock and Maigret (the same username is often a
 different person, which D15 rules out); paid enrichment (leads with personal phones and emails).
 
@@ -380,11 +383,11 @@ different person, which D15 rules out); paid enrichment (leads with personal pho
 people and answer follow-ups. The page stays as another view of the same code.
 
 Every question runs two web searches at once, one leaning on events and communities, one on work and
-personal pages. Two entries become one person when they
-share a LinkedIn profile and the names agree. Without one, the names must be spelled the same,
-accents included, and they must share a site, account or cited page while no account or employer
-differs and no second person fits. Any other likely pair is shown twice, each with a note. Accounts are also read from a cited page about the person
-and from data a page keeps in its scripts, and those are never labelled as the person's own.
+personal pages. Two entries become one person when they share a LinkedIn profile and the names agree.
+Without one, the names must be spelled the same, accents included, and they must share a site, account
+or cited page while no account or employer differs and no second person fits. Any other likely pair is
+shown twice, each with a note. Accounts are also read from a cited page about the person and from data
+a page keeps in its scripts, and those are never labelled as the person's own.
 
 **Because:** three identical single searches found 11 different people and only one of them each time.
 A chat already has follow-ups, needs no server to start, and is reachable from a phone through a
@@ -393,3 +396,36 @@ remote session.
 **Rejected:** a separate product (it could not run on the owner's Claude plan, and would owe people
 notice under privacy law); leaving the search to Claude in the chat (links it never saw could not be
 dropped, and tests showed it redoing the search and trying to open LinkedIn).
+
+---
+
+## D26. A Claude chat may read results pages in the owner's own Chrome, and three sources need no key
+
+**2026-12-24.** The owner asked for their signed-in accounts to be used, knowing the risk below.
+After a search, the `people-finder` skill has Claude open the name searches for LinkedIn, Facebook,
+Instagram (through Google), Threads, X and YouTube in the owner's Chrome with the Claude in Chrome
+extension, and read who is there. It covers the first three people of a list, or the one person asked
+about, with at most 20 pages per request and each page visited once. An account counts as seen only when
+the employer, their site, or both role and city match. Claude reads and never clicks, types, connects or
+messages, opens no LinkedIn profile (the person would be told), and leaves a site alone once it shows a
+security check. The MCP server and the local page still never touch a signed-in account, so all of this
+lives in the skill's text and none of it in `core/`.
+
+Zalo is no longer an account source: no live search ever found one, and a personal Zalo link is a phone
+number.
+
+Exa is asked through its free endpoint, which needs no key but refuses when busy; a refusal is named in the
+notes. One query describes the pages wanted and one the profiles, and the second leaves out nationality
+and community, as before. A YouTube channel's newest videos come from its public feed. YouTube and podcast
+directories are also covered by the web search. Exa's answers are not cached, since they hold profile text.
+
+**Because:** the open web shows little of these networks. In the first live test the results pages named
+the right account, its followers and its current role, and also up to ten copies of a known person, which
+is why a name alone never counts.
+
+**Risk, accepted by the owner:** LinkedIn's rules forbid extensions that automate the site and Meta's cover
+automated collection while signed in, so an account can be restricted. Keeping it to a few results pages
+lowers that risk and does not remove it.
+
+**Rejected:** opening profiles one by one, scrolling through long lists, or running this from the headless
+search (no one watching, and web text could steer a signed-in browser).

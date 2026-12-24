@@ -73,8 +73,8 @@ tab and are never saved.
 - Accounts are grouped by how they were found: listed by the person, linked on a site that may belong
   to someone else, or found by a search. The first group is the safest; check the others.
 - News and other content say "Check it is them" unless the page also names their site or organization.
-- LinkedIn, Facebook, Instagram, Threads, X and TikTok are never opened or automated (D24). Each card
-  links to a search for the name that you run in your own signed-in browser.
+- This page never opens LinkedIn, Facebook, Instagram, Threads, X or TikTok (D24). Each card links to a
+  search for the name that you run in your own signed-in browser. The Claude chat below can do that for you.
 
 `people` judges each person trait by trait (`met`, `partial`, `mismatch`, `unknown`), links the page
 behind every verdict, and reports in `coverage` how many records exist, how many were read, and how
@@ -109,7 +109,10 @@ Nothing polls: schedule `whats-new` yourself if you want a digest.
 Vietnamese, and keep going: "show me what the first one published", "find more people like her",
 "which of them have LinkedIn?". It uses two tools of the MCP server below: `search_people` runs two web
 searches at once, joins them, checks every quote and collects accounts; `person_content` gathers one
-person's content. Copy the folder to `~/.claude/skills/` to use it outside this repository. People
+person's content. When the [Claude in Chrome](https://claude.com/chrome) extension is connected, Claude
+also reads the name searches on LinkedIn, Facebook, Instagram, Threads, X and YouTube in your own signed-in
+Chrome, to tell which account is theirs. It only reads, but those sites do not allow automated use and could
+restrict your account (D26). Copy the folder to `~/.claude/skills/` to use it outside this repository. People
 found are remembered only while the session runs. It works where the server runs, so on this computer
 or through a remote session to it, not in a cloud session.
 
@@ -212,10 +215,10 @@ Names only, in `.env`. Never commit values, never put them in the Obsidian vault
 
 | Variable | Needed for | Cost |
 |---|---|---|
-| `EXA_API_KEY` | the spine source, `category:"people"` | free under the $10/month credit |
+| `EXA_API_KEY` | the spine source, `category:"people"`; `serve` and the Claude chat also use Exa's free endpoint without it | free under the $10/month credit |
 | `TINYFISH_API_KEY` | default news route | free |
 | `GITHUB_TOKEN` | GitHub source at volume | free |
-| `YOUTUBE_API_KEY` | video and channel source | free |
+| `YOUTUBE_API_KEY` | video and channel search; a known channel's newest videos need no key | free |
 | `PODCAST_INDEX_KEY` + `PODCAST_INDEX_SECRET` | podcast appearances | free |
 | `OPENALEX_EMAIL` | polite pool, not a key | free |
 | `OPENALEX_API_KEY` | optional, raises the daily OpenAlex budget | free |

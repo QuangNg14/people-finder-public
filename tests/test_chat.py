@@ -75,6 +75,11 @@ def test_a_result_says_how_far_to_trust_each_claim_and_account(asked: list[Any])
         ("x", "found by search, check it is them"),
     ]
     assert out["dropped_without_evidence"] == 1 and out["notes"] and p["note"]
+    searches = out["search_in_your_own_accounts"]
+    assert set(searches) == {
+        "linkedin", "facebook", "instagram", "threads", "x", "youtube", "google"
+    }  # fmt: skip
+    assert all(url.endswith("NAME") for url in searches.values())
 
 
 def test_content_for_someone_just_found_uses_everything_known(asked: list[Any]) -> None:
