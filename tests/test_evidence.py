@@ -313,3 +313,27 @@ def test_large_numbers_and_times_stay(kept: str) -> None:
 
 def test_a_phone_after_a_date_is_still_removed() -> None:
     assert scrub("On 2026-02-17 0900 000 000 rang") == "On 2026-02-17 rang"
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "quote"),
+    [
+        (
+            "L\u00ea Lan V\u00ed D\u1ee5",
+            "Self-Improvement\nM\u00ecnh l\u00e0 L\u00ea Lan V\u00ed D\u1ee5, doanh nh\u00e2n.",
+            "M\u00ecnh l\u00e0 L\u00ea Lan V\u00ed D\u1ee5",
+        ),
+        (
+            "Kai V\u00ed D\u1ee5",
+            "Kai V\u00ed D\u1ee5\nHost\nAnh Kai V\u00ed D\u1ee5 s\u1ebd d\u1eabn d\u1eaft",
+            "Kai V\u00ed D\u1ee5 s\u1ebd d\u1eabn d\u1eaft",
+        ),
+        (
+            "Kai V\u00ed D\u1ee5",
+            "MC Kai V\u00ed D\u1ee5 s\u1ebd d\u1eabn d\u1eaft ch\u01b0\u01a1ng tr\u00ecnh",
+            "s\u1ebd d\u1eabn d\u1eaft ch\u01b0\u01a1ng tr\u00ecnh",
+        ),
+    ],
+)
+def test_vietnamese_introductions_are_about_the_person(name: str, text: str, quote: str) -> None:
+    assert check_evidence(name, quote, _page(f"{text}\n{FILLER}")) == "checked"

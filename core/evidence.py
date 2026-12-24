@@ -12,7 +12,7 @@ import re
 import unicodedata
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Literal
 from urllib.parse import unquote, urlsplit
@@ -46,9 +46,9 @@ _JOB = _set(
     "manager president chairman head lead senior junior staff principal software product data "
     "marketing sales design research chief executive officer technology technical operations "
     "financial finance growth machine learning ai ml full stack frontend backend web mobile "
-    "project program business development human resources general partner board member vice associate "
-    "assistant intern student analyst consultant architect scientist lecturer investor advisor "
-    "adviser indie hacker builder creator maker owner mentor coach phd mba"
+    "project program business development human resources general partner board member vice "
+    "associate assistant intern student analyst consultant architect scientist lecturer investor "
+    "mc ts ths gs pgs advisor adviser indie hacker builder creator maker owner mentor coach phd mba"
 )
 _PAGE = _set(
     "linkedin twitter facebook instagram threads youtube tiktok github website email follow share "
@@ -120,6 +120,7 @@ class _Named:
     start: int
     end: int
     clean: bool
+    polite: bool = False  # clean only if the word before is a form of address
 
 
 def scrub(text: str) -> str:
@@ -202,18 +203,21 @@ def _find_name(name: str, words: list[_Word]) -> list[_Named]:
             if not all(_within_name(w.gap) for w in run[1:]):
                 continue
             before, after = words[i - 1] if i else None, words[i + size : i + size + 1]
-            longer = before is not None and _joined(run[0].gap) and before.capital
-            if longer and before is not None:
-                # "Chi Nguyen Lan" addresses Nguyen Lan, but "Anh Minh Nguyen" is one name.
-                polite = before.folded in _HONORIFIC and run[0].folded in _FAMILY
-                longer = not (polite or before.folded in _JOB | _FUNCTION)
+            polite = longer = False
+            if before is not None and _joined(run[0].gap) and before.capital:
+                # "Chi Nguyen Lan" addresses Nguyen Lan, but "Anh Minh Nguyen" may be one name.
+                address = before.folded in _HONORIFIC
+                polite = address and run[0].folded not in _FAMILY
+                longer = not (address or before.folded in _JOB | _FUNCTION)
             longer = longer or any(
                 _joined(w.gap) and w.capital and w.folded not in _JOB | _FUNCTION for w in after
             )
-            named = _Named(i, i + size, _same_accents(spelling, run) and not longer)
-            if i not in out or named.clean:
-                out[i] = named
-    return [out[i] for i in sorted(out)]
+            fits = _same_accents(spelling, run) and not longer
+            if i not in out or (fits and not out[i].clean):
+                out[i] = _Named(i, i + size, fits and not polite, fits and polite)
+    # Named without it elsewhere on the page, "Anh Minh Nguyen" is Minh Nguyen addressed politely.
+    certain = any(f.clean for f in out.values())
+    return [replace(out[i], clean=out[i].clean or (certain and out[i].polite)) for i in sorted(out)]
 
 
 def _runs(words: list[_Word]) -> Iterator[tuple[int, int]]:
@@ -230,7 +234,7 @@ def _runs(words: list[_Word]) -> Iterator[tuple[int, int]]:
             if w.capital and (_joined(w.gap) or initial):
                 end += 1
             elif (
-                w.folded in _PARTICLES
+                w.raw in _PARTICLES
                 and end + 1 < n
                 and words[end + 1].capital
                 and _joined(w.gap)
@@ -270,7 +274,7 @@ def _others(words: list[_Word], own: frozenset[str]) -> list[int]:
     for start, end in zip(lines, [*lines[1:], len(words)], strict=True):
         line = words[start:end]
         short = len(line) <= MAX_NAME_LINE
-        if short and all(w.capital or w.folded in _PARTICLES for w in line) and is_other(line, 1):
+        if short and all(w.capital or w.raw in _PARTICLES for w in line) and is_other(line, 1):
             found.add(start)
     for i in range(len(words) - 1):
         # "Minh is ..." at the start of a sentence. "M\u00ecnh" is "I", not the name Minh.
@@ -446,7 +450,9 @@ def check_evidence(name: str, quote: str, page: Page | None, aliases: Sequence[s
     if not starts:
         return "open"
     mine = [f for f in _find_name(name, words) if f.clean]
-    others = _others(words, frozenset(fold(name).split()))
+    # "Anh Lan Example" starts one word before the name that was found in it.
+    addressed = {f.start - 1 for f in mine if f.polite}
+    others = [i for i in _others(words, frozenset(fold(name).split())) if i not in addressed]
     about = is_about(name, page)
     theirs = any(_belongs(words, mine, others, i, i + size, about) for i in starts)
     return "checked" if theirs else "open"
