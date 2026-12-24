@@ -89,7 +89,8 @@ _NOT_ACCOUNTS = frozenset(
 # A bare youtube.com/name is a channel, except for the site's own pages.
 _YOUTUBE_PAGES = frozenset(
     {
-        "attribution_link", "clip", "dashboard", "feeds", "get_video_info", "handle", "kids",
+        "attribution_link", "clip", "dashboard", "feeds", "get_video_info", "handle",
+        "howyoutubeworks", "jobs", "kids",
         "library", "logout", "movies", "music", "my_videos", "new", "news", "paid_memberships",
         "player_api", "post", "press", "signin", "source", "sports", "subscription_center",
         "subscription_manager", "t", "upload", "verify", "yt",

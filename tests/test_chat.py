@@ -90,7 +90,9 @@ def test_content_for_someone_just_found_uses_everything_known(asked: list[Any]) 
         "kind": "podcast", "title": "A talk", "url": "https://pod.example/1",
         "date": "2026-01-02", "how_sure": "check it is them",
     }  # fmt: skip
-    assert out["search_in_your_own_accounts"]["linkedin"].endswith("keywords=Lan%20Example")
+    searches = out["search_in_your_own_accounts"]
+    assert searches["linkedin"].endswith("keywords=Lan%20Example")
+    assert searches["google"].endswith("+Lan%20Example%20Example%20Tools")
 
 
 def test_content_for_someone_named_in_the_chat(asked: list[Any]) -> None:

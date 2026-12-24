@@ -79,6 +79,7 @@ def test_profile_urls_are_recognised(url: str, platform: str, handle: str) -> No
         "https://www.youtube.com/subscription_center?add_user=lan",
         "https://www.youtube.com/player_api",
         "https://www.youtube.com/signin",
+        "https://www.youtube.com/howyoutubeworks",
         "https://www.youtube.com/upload",
         "https://music.youtube.com/library",
         "https://github.com/lan/repo",

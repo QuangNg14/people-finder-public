@@ -156,6 +156,9 @@ def test_punctuation_in_an_address_does_not_lose_its_evidence(
     answer = {"website": "", "profiles": [], "items": [item]}
     _fake(monkeypatch, _stream(*_tool("WebFetch", "text", url=url), structured_output=answer))
     assert web_content("Lan Example", "", "")["items"] == [item]
+    listed = f"Links: {json.dumps([{'title': 'T', 'url': url}])}"
+    _fake(monkeypatch, _stream(*_tool("WebSearch", listed), structured_output=answer))
+    assert web_content("Lan Example", "", "")["items"] == [item]
     _fake(monkeypatch, _stream(structured_output=answer))
     leads = [(url, f"URL: {url}")]
     assert web_content("Lan Example", "", "", leads=leads)["items"] == [item]

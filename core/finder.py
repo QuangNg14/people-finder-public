@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import time
 import unicodedata
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -22,6 +23,7 @@ from core.evidence import (
     HOSTED_SITES,
     Page,
     check_evidence,
+    handle_matches,
     is_about,
     names_agree,
     same_person,
@@ -58,6 +60,7 @@ ANGLES = (
 )
 # Without these words Exa answers a description of people with their profiles.
 OPEN_PAGES = "community pages, events, speaker lists and interviews about"
+ASK_AGAIN_AFTER = 2.0  # Exa's free search refuses at random, and answers a moment later
 POINTS = {"met": 1.0, "partial": 0.4, "mismatch": -0.3}
 TRUST = {"checked": 1.0, "record": 1.0, "page": 0.75, "open": 0.5}
 CONFIRMED = frozenset({"checked", "record"})
@@ -116,11 +119,13 @@ def _coverage(failed: Iterable[str], unkeyed: Iterable[str]) -> list[str]:
 
 def _leads(query: str) -> tuple[list[tuple[str, str]], list[str]]:
     """What Exa's free search finds, and a note when it did not answer."""
-    try:
-        return free_search(query), []
-    except Exception as exc:  # one odd answer must not lose the whole search
-        log.info("no leads: %s", type(exc).__name__)
-        return [], _coverage([SOURCE_NAMES[SourceName.EXA]], [])
+    for pause in (ASK_AGAIN_AFTER, 0.0):
+        try:
+            return free_search(query), []
+        except Exception as exc:  # one odd answer must not lose the whole search
+            log.info("no leads: %s", type(exc).__name__)
+            time.sleep(pause)
+    return [], _coverage([SOURCE_NAMES[SourceName.EXA]], [])
 
 
 def _registry_notes(found: PeopleResult) -> list[str]:
@@ -204,10 +209,20 @@ def _same_candidate(a: dict[str, Any], b: dict[str, Any]) -> bool:
     both = [k for k in one.keys() & two.keys() if one[k] and two[k]]
     if _spelled(a["name"]) != _spelled(b["name"]) or any(not one[k] & two[k] for k in both):
         return False
+    if any(_named_after(k, x, a["name"]) for k in both for x in one[k] & two[k]):
+        return True  # it is theirs, however each page writes their employer
     pages = [_keys([r["website"], *r["profiles"], *_cited(r)]) for r in (a, b)]
     orgs = a["organization"], b["organization"]
-    other_org = all(orgs) and not (org_named(*orgs) or org_named(*reversed(orgs)))
+    same_org = _spelled(orgs[0]) == _spelled(orgs[1]) or org_named(*orgs) or org_named(*orgs[::-1])
+    other_org = all(orgs) and not same_org
     return not other_org and (bool(both) or bool(pages[0] & pages[1]))
+
+
+def _named_after(kind: str, address: str, name: str) -> bool:
+    """Whether a site or handle is made of this name, so no community or employer shares it."""
+    if kind == "site":
+        address = address.split("/")[0].rpartition(".")[0]
+    return handle_matches(address, name)
 
 
 def _spelled(name: str) -> str:
@@ -458,8 +473,9 @@ def search(
         with ThreadPoolExecutor(max_workers=2) as pool:
             answers = list(pool.map(_leads, queries))
         result["notes"] += dict.fromkeys(note for _, notes in answers for note in notes)
-        pages = [x for x in answers[0][0] if not on_host(x[0], NO_FETCH)]
-        return pages, [x for found, _ in answers[1:] for x in found]
+        found = answers[0][0]
+        pages = [x for x in found if not (profile_link(x[0]) or on_host(x[0], NO_FETCH))]
+        return pages, [x for more, _ in answers[1:] for x in more]
 
     def from_web() -> tuple[list[dict[str, Any]], int]:
         given = leads()

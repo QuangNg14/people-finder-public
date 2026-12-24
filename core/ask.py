@@ -27,6 +27,8 @@ MAX_BUDGET_USD = "2"
 _CHAR = r"[^\s\"'<>()\[\]\\,]"
 _TAIL = rf"(?:{_CHAR}|\({_CHAR}*\))"  # brackets belong to an address only in pairs
 _URL = re.compile(rf"(?:https?://)?(?:[\w-]+\.)+[a-z]{{2,}}/{_TAIL}*|https?://{_TAIL}+")
+# Search results list each address whole, also one with a comma or quote that would end `_URL`.
+_LISTED = re.compile(r'\\"url\\": ?\\"(.+?)\\"')
 
 _STRINGS = {"type": "array", "items": {"type": "string"}}
 PARSE_SCHEMA: dict[str, Any] = {
@@ -164,6 +166,7 @@ def _seen(events: list[dict[str, Any]]) -> frozenset[str]:
                 # Results start by repeating the query, and a guess in a query is not a result.
                 text = text.replace(json.dumps(query, ensure_ascii=False)[1:-1], " ", 1)
             keys.update(_addresses(text))
+            keys.update(map(page_key, _LISTED.findall(text)))
             keys.add(page_key(str(call.get("url") or "")))
     return frozenset(keys - {""})
 

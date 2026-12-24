@@ -149,6 +149,8 @@ def person_content(person: str, headline: str = "", website: str = "") -> dict[s
         return {"name": about["name"], "declined": declined, "accounts": [], "content": []}
     found = profile(about)
     name = str(found["name"])
+    # Google looks everywhere at once, so the employer keeps namesakes out.
+    who = {"google": " ".join(filter(None, (name, about.get("organization"))))}
     return {
         "name": name,
         "declined": "",
@@ -159,6 +161,8 @@ def person_content(person: str, headline: str = "", website: str = "") -> dict[s
             | {"how_sure": CONTENT_CHECK.get(i["check"], "check it is them")}
             for i in found["items"]
         ],
-        "search_in_your_own_accounts": {k: v + quote(name) for k, v in OWN_SEARCHES.items()},
+        "search_in_your_own_accounts": {
+            k: v + quote(who.get(k, name)) for k, v in OWN_SEARCHES.items()
+        },
         "notes": [*unused, *found["notes"]],
     }

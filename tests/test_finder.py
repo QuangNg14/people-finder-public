@@ -78,6 +78,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return list(w["leads"])
 
     monkeypatch.setattr(finder, "free_search", free)
+    monkeypatch.setattr(finder, "ASK_AGAIN_AFTER", 0.0)
     monkeypatch.setattr(finder, "parse_description", lambda _: w["parsed"])
     monkeypatch.setattr(finder, "web_people", web)
     monkeypatch.setattr(finder, "find_people", registry)
@@ -286,15 +287,29 @@ def test_a_similar_persons_background_never_reaches_the_profile_search(
 
 @pytest.mark.parametrize("path", [
     "linkedin.com/in/lan-example/details/experience", "linkedin.com/posts/lan-example_hello-1",
-    "facebook.com/people/Lan-Example/100",
+    "facebook.com/people/Lan-Example/100", "github.com/lanexample", "bsky.app/profile/lan.example",
 ])  # fmt: skip
-def test_social_pages_found_by_the_open_question_are_not_passed_on(
+def test_profiles_found_by_the_open_question_are_not_passed_on(
     world: dict[str, Any], path: str
 ) -> None:
     world["leads"] = [(f"https://www.{path}", "Lan"), (TEAM, "Team")]
     finder.search("founders in Vietnam")
     given = {kw["angle"]: [url for url, _ in kw["leads"]] for _, _, kw in world["asked"]}
     assert given[finder.ANGLES[0]] == [TEAM]
+
+
+def test_a_free_search_that_refuses_once_is_asked_again(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refusals = [SourceError("exa", "busy")]
+
+    def free(_: str) -> list[tuple[str, str]]:
+        if refusals:
+            raise refusals.pop()
+        return [(TEAM, "Team")]
+
+    monkeypatch.setattr(finder, "free_search", free)
+    assert finder._leads("founders in Vietnam") == ([(TEAM, "Team")], [])
 
 
 @pytest.mark.parametrize("error", [TypeError("null text"), AttributeError("a list")])
@@ -556,6 +571,36 @@ def test_one_community_account_does_not_join_people_with_different_employers(
     assert [p["note"] for p in people] == [
         "May be the same person as Minh Sample in this list."
     ] * 2
+
+
+@pytest.mark.parametrize("own", [
+    {"website": "https://lanexample.org"}, {"profiles": ["https://x.com/lan.example"]},
+])  # fmt: skip
+def test_an_address_made_of_their_name_joins_two_ways_to_write_an_employer(
+    world: dict[str, Any], own: dict[str, Any]
+) -> None:
+    quote = "co-founder of Example Tools"
+    world["people"] = [_candidate("Lan Example", quote, organization="NUS", **own)]
+    world["more"] = [
+        _candidate("Lan Example", quote, organization="National University of Singapore", **own)
+    ]
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
+    assert len(finder.search("x")["people"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "people"),
+    [("X", "X", 1), ("\u6771\u4eac\u5927\u5b66", "\u6771\u4eac\u5927\u5b66", 1),
+     ("\u6771\u4eac\u5927\u5b66", "\u4eac\u90fd\u5927\u5b66", 2)],
+)  # fmt: skip
+def test_employers_without_plain_words_are_compared_as_written(
+    world: dict[str, Any], first: str, second: str, people: int
+) -> None:
+    quote = "co-founder of Example Tools"
+    world["people"] = [_candidate("Lan Example", quote, organization=first)]
+    world["more"] = [_candidate("Lan Example", quote, organization=second)]
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
+    assert len(finder.search("x")["people"]) == people
 
 
 def test_every_spelling_is_known_when_accounts_are_looked_up(

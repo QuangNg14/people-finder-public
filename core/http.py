@@ -24,6 +24,7 @@ RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 SECRET_PARAMS = frozenset({"key", "api_key", "apikey", "token"})
 # Contact fields no source reads. They are dropped before a response is cached or returned.
 CONTACT_FIELDS = frozenset({"email", "phone", "phone_number"})
+EXTRA_TIMEOUT = 10.0  # seconds, for a call made with `once`
 MAX_RETRY_AFTER = 30.0
 
 # (max requests, window seconds) per source. iTunes and GDELT are throttled by their operators.
@@ -189,8 +190,9 @@ class HttpClient:
             self._throttle.wait(source, self._sleep)
             try:
                 resp = self._client.request(
-                    method, url, params=params, json=json_body, headers=dict(headers or {})
-                )
+                    method, url, params=params, json=json_body, headers=dict(headers or {}),
+                    timeout=EXTRA_TIMEOUT if once else httpx.USE_CLIENT_DEFAULT,
+                )  # fmt: skip
             except httpx.HTTPError as exc:
                 last_status, last_error = None, type(exc).__name__
             else:
