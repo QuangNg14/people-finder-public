@@ -13,6 +13,7 @@ from core.links import Link
 from core.models import SourceName as S
 from core.people import Criteria, PeopleResult, SearchStep, judge
 from core.resolve import resolve_identity
+from core.sources import SOURCES
 from core.sources.base import SourceOutcome
 from tests.helpers import hit
 
@@ -168,7 +169,14 @@ def test_a_weaker_second_answer_does_not_replace_a_checked_one(world: dict[str, 
 
 @pytest.mark.parametrize(
     "contact",
-    ["mailto:lan@example.org", "https://zalo.me/0900000000", "https://wa.me/84900000000", "tel:1"],
+    [
+        "mailto:lan@example.org",
+        "https://zalo.me/0900000000",
+        "https://wa.me/84900000000",
+        "https://signal.me/#p/+84900000000",
+        "https://line.me/ti/p/lan",
+        "tel:1",
+    ],
 )
 def test_a_contact_link_is_never_a_website(world: dict[str, Any], contact: str) -> None:
     world["people"] = [_candidate("Lan Example", "co-founder of Example Tools", website=contact)]
@@ -185,13 +193,42 @@ def test_a_contact_link_is_never_a_website(world: dict[str, Any], contact: str) 
             links=[contact, "https://[bad"])
     ]  # fmt: skip
     (p,) = finder.search("x")["people"]
-    assert p["website"] == "" and "@" not in p["headline"]
+    assert p["website"] == "" and "@" not in p["headline"] and contact not in p["listed"]
+    world["registry"], world["people"] = (
+        [],
+        [_candidate("Lan Example", "call her now", url=contact)],
+    )
+    assert finder.search("x")["people"] == []
+
+
+@pytest.mark.parametrize(
+    ("site", "kept"),
+    [
+        ("https://lanexample.github.io/", True),
+        ("https://lan.substack.com", True),
+        ("https://medium.com/@lan", True),
+        ("https://linktr.ee/lanexample", True),
+        ("https://sites.google.com/view/lan", True),
+        ("https://medium.com/", False),
+        ("https://www.linkedin.com/in/lan", False),
+        ("https://www.google.com/search?q=lan", False),
+        ("https://github.com/lan", False),
+    ],
+)
+def test_a_personal_page_on_a_shared_service_is_a_website(
+    world: dict[str, Any], site: str, kept: bool
+) -> None:
+    world["people"] = [_candidate("Lan Example", "co-founder of Example Tools", website=site)]
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
+    (p,) = finder.search("x")["people"]
+    assert p["website"] == (site if kept else "")
 
 
 def test_a_source_that_failed_is_named(world: dict[str, Any]) -> None:
     world["parsed"] |= {"schools": ["Example University"]}
     world["steps"] = [
-        SearchStep(S.ORCID, "q", None, 0, "HTTP 503"),
+        SearchStep(S.ORCID, "q", 40, 40),
+        SearchStep(S.ORCID, "open full records", 40, 0, "40 possible people; 9 failed (503)"),
         SearchStep(S.OPENALEX, "", None, 0, "skipped: only useful with both"),
         SearchStep(S.EXA, "q", None, 0, "missing_key (set EXA_API_KEY)"),
         SearchStep(S.EXA, "q", None, 0, "empty"),
@@ -331,3 +368,14 @@ def test_content_under_a_nickname_is_kept_to_check(
     assert finder.profile({"name": "Lan Example"})["items"] == []
     (kept,) = finder.profile({"name": "Lan Example", "aliases": ["runi"]})["items"]
     assert kept["check"] == "open"
+
+
+def test_a_missing_openalex_record_is_mentioned(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nothing = {"website": "", "profiles": [], "items": []}
+    monkeypatch.setattr(finder, "web_content", lambda *_: nothing)
+    monkeypatch.setattr(finder, "run_sources", lambda *_: [])
+    monkeypatch.setattr(SOURCES[S.OPENALEX], "fetch", lambda _: None)
+    person = {"name": "Lan Example", "identifiers": {"orcid": "0000-0002-1825-0097"}}
+    assert any("OpenAlex" in n for n in finder.profile(person)["notes"])

@@ -1,20 +1,23 @@
 """Whether a web page really says something about this person, and not about someone near them.
 
-The rules lean towards doubt: a wrong match is worse than asking the reader to look (D15). Names
-that touch another capitalised word may be a longer, different name ("Nguyen Lan" inside "Nguyen Lan
-Huong"), and a quote belongs to the nearest name, so another name in between breaks the link.
+Every page is read as a list of people in order, and a quote belongs to the last person named before
+it. The rules lean towards doubt: a wrong match is worse than asking the reader to look (D15). So
+anything that might be another name counts as one, and a name inside a longer name ("Nguyen Lan" in
+"Nguyen Lan Huong") is someone else.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Sequence
+from bisect import bisect_left, bisect_right
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Literal
 from urllib.parse import unquote, urlsplit
 
-from core.resolve import fold
+from core.resolve import fold, names_match
 
 Check = Literal["checked", "open", "absent"]
 
@@ -22,36 +25,72 @@ NEAR_WORDS = 120
 MIN_QUOTE_WORDS = 3
 MIN_PAGE_TEXT = 200  # less than this is a script-only or blocked page
 MIN_HANDLE = 5
+MAX_NAME_LINE = 5  # words; a longer line is a sentence, not a name
 
-# Words that stand beside a name without being part of it. "Anh" and "Chi" are forms of address
-# before a Vietnamese name but given names after one, so the two sides differ.
-_ROLES = frozenset(
-    {
-        "ceo", "cto", "coo", "cfo", "cpo", "vp", "svp", "co", "founder", "cofounder", "dr", "mr",
-        "mrs", "ms", "prof", "professor", "host", "speaker", "author", "engineer", "developer",
-        "designer", "director", "manager", "president", "chairman", "head", "lead", "and", "is",
-    }
+# Services that give each person their own address, so a page there can be theirs.
+LINK_PAGES = ("linktr.ee", "beacons.ai", "bio.link", "about.me")
+HOSTED_SITES = (
+    "github.io", "substack.com", "medium.com", "wordpress.com", "blogspot.com", "notion.site",
+    "sites.google.com", *LINK_PAGES,
 )  # fmt: skip
-_BEFORE = _ROLES | frozenset(
-    {
-        "by", "with", "meet", "about", "hi", "hello", "hey", "i", "im", "am", "from", "the", "a",
-        "our", "guest", "featuring", "feat", "ft", "interview", "ong", "ba", "anh", "chi",
-    }
-)  # fmt: skip
-_OWN_PAGE = frozenset(
-    {
-        "s", "blog", "weblog", "website", "site", "homepage", "home", "page", "portfolio",
-        "profile", "cv", "resume", "official",
-    }
-)  # fmt: skip
-_FILLERS = frozenset({"thi", "van"})  # middle names shared by millions
-_SEGMENTS = re.compile(r"\s*[|\u00b7\u2022\u2014\u2013:()\[\]]\s*|\s+-\s+")
 
-_EMAIL = re.compile(r"[\w.+-]+(?:@|\s?[\[(]at[\])]\s?)[\w-]+(?:\.[\w-]+)+", re.IGNORECASE)
-_DIGITS = re.compile(r"\+?\(?\d(?:[\s().\-\u2013\u2014/\u2022]*\d){7,}")
-_DATE = re.compile(
-    r"(?:19|20)\d\d(?:\D+(?:19|20)\d\d)+|(?:19|20)\d\d\D\d\d\D\d\d|\d\d\D\d\d\D(?:19|20)\d\d"
+
+def _set(words: str) -> frozenset[str]:
+    return frozenset(words.split())
+
+
+# Capitalised words that are not part of a name, by why they appear next to one. All are folded.
+_JOB = _set(
+    "ceo cto coo cfo cpo cmo vp svp evp co founder founders cofounder founding dr mr mrs ms prof "
+    "professor host speaker author writer editor engineer engineering developer designer director "
+    "manager president chairman head lead senior junior staff principal software product data "
+    "marketing sales design research chief executive officer technology technical operations "
+    "financial finance growth machine learning ai ml full stack frontend backend web mobile "
+    "project program business development human resources general partner board member vice associate "
+    "assistant intern student analyst consultant architect scientist lecturer investor advisor "
+    "adviser indie hacker builder creator maker owner mentor coach phd mba"
 )
+_PAGE = _set(
+    "linkedin twitter facebook instagram threads youtube tiktok github website email follow share "
+    "bio about read more view profile contact home menu team speakers speaker people sponsor "
+    "vietnam hanoi saigon singapore"
+)
+_FUNCTION = _set(
+    "by with meet about hi hello hey i im m am from the a an our my your his her their guest "
+    "featuring feat ft interview when while after before as since if so but and or then now today "
+    "because although like dear who is was in at on for to of this that these it she he they we "
+    "you there here currently previously formerly also both"
+)
+_HONORIFIC = _set("ong ba anh chi co chu bac em")  # forms of address, but also given names
+_FAMILY = _set(
+    "nguyen tran le pham hoang huynh phan vu vo dang bui do ho ngo duong ly dinh dao doan truong "
+    "trinh mai cao ta luong luu to ha lam thai chau quach vuong phung kieu"
+)
+_PARTICLES = _set("van von de da di der den la bin al el dos ten")
+_PLACE_BEFORE = _set("in at of from near to o tai cua")  # "of Example Tools" is not a person
+_VERBS = _set("is was has joined founded leads led runs works worked la lam tung hien")
+_OWN_PAGE = _set(
+    "s blog weblog website site homepage home page portfolio profile cv resume official"
+)
+_FILLERS = _set("thi van")  # middle names shared by millions
+# Names found on almost every page, and words that name no organization at all.
+_COMMON_ORGS = _set(
+    "facebook google youtube zalo tiktok linkedin instagram twitter x meta apple spotify microsoft "
+    "freelance freelancer independent stealth base"
+)
+
+_SEGMENTS = re.compile(r"\s*[|\u00b7\u2022\u2014\u2013:()\[\]]\s*|\s+-\s+")
+_FRONT = re.compile(r"/?(?:[a-z]{2}(?:-[a-z]{2})?|home|index\.html?|about(?:-me)?)?/?", re.I)
+_STOP = re.compile(r"[.!?\n]")
+
+_AT, _DOT = r"(?:@|\s?[\[(]at[\])]\s?)", r"(?:\.|\s?[\[(]dot[\])]\s?)"
+_EMAIL = re.compile(rf"[\w.+-]+{_AT}[\w-]+(?:{_DOT}[\w-]+)+", re.IGNORECASE)
+_DIGITS = re.compile(r"\+?\(?\d(?:[\s().,\-\u2013\u2014/\u2022\u00b7]*\d){7,}")
+_YEAR = r"(?:19|20)\d\d"
+_DATE = re.compile(
+    rf"{_YEAR}(?:\D+{_YEAR})+(?!\d)|{_YEAR}\D\d\d\D\d\d(?!\d)|\d\d\D\d\d\D{_YEAR}(?!\d)"
+)
+_AMOUNT = re.compile(r"(?!84\D)[1-9]\d{0,2}(?:([.,])\d{3})(?:\1\d{3})*")
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +101,7 @@ class Page:
     title: str
     text: str
     html: str
+    heading: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +109,10 @@ class _Word:
     raw: str
     folded: str
     gap: str  # what separates it from the word before
+
+    @property
+    def capital(self) -> bool:
+        return self.raw[0].isupper()
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,12 +123,22 @@ class _Named:
 
 
 def scrub(text: str) -> str:
-    """Drop emails and phone numbers. Dates and year ranges stay."""
+    """Drop emails and phone numbers. Dates, year ranges, and amounts stay."""
 
     def number(m: re.Match[str]) -> str:
-        return m[0] if _DATE.fullmatch(m[0]) else ""
+        if _AMOUNT.fullmatch(m[0]):
+            return m[0]
+        if date := _DATE.match(m[0]):
+            rest = m[0][date.end() :]
+            return m[0] if sum(c.isdigit() for c in rest) < 8 else date[0]
+        return ""
 
     return " ".join(_DIGITS.sub(number, _EMAIL.sub("", text)).split())
+
+
+@lru_cache(maxsize=50_000)
+def _folded(word: str) -> str:
+    return fold(word)
 
 
 def _words(text: str) -> list[_Word]:
@@ -92,8 +146,9 @@ def _words(text: str) -> list[_Word]:
     out: list[_Word] = []
     end = 0
     for m in re.finditer(r"\w+", text):
-        out.append(_Word(m[0], fold(m[0]), text[end : m.start()]))
-        end = m.end()
+        if folded := _folded(m[0]):
+            out.append(_Word(m[0], folded, text[end : m.start()]))
+            end = m.end()
     return out
 
 
@@ -103,65 +158,132 @@ def _marks(word: str) -> list[str]:
     return sorted(unicodedata.normalize("NFD", plain))
 
 
+def _accented(words: Sequence[_Word]) -> bool:
+    return any(not w.raw.isascii() for w in words)
+
+
+def _same_accents(a: Sequence[_Word], b: Sequence[_Word]) -> bool:
+    if not (_accented(a) and _accented(b)):
+        return True  # one side is typed without accents, so they cannot disagree
+    return all(_marks(x.raw) == _marks(y.raw) for x, y in zip(a, b, strict=True))
+
+
 def _spellings(name: str) -> list[list[_Word]]:
-    """The name in both orders, and without initials. Dropping a full middle name is a guess."""
-    words = [w for w in _words(name) if w.folded]
-    out = [words, words[::-1]]
+    """The name with the family name last or first, and without initials."""
+    words = _words(name)
+    out = [words, words[-1:] + words[:-1], words[1:] + words[:1]]
     if len(words) > 2 and all(len(w.folded) == 1 for w in words[1:-1]):
         out += [[words[0], words[-1]], [words[-1], words[0]]]
-    return out
-
-
-def _same_accents(spelling: list[_Word], found: list[_Word]) -> bool:
-    def accented(words: list[_Word]) -> bool:
-        return any(not w.raw.isascii() for w in words)
-
-    if not (accented(spelling) and accented(found)):
-        return True  # one side is typed without accents, so they cannot disagree
-    return all(_marks(a.raw) == _marks(b.raw) for a, b in zip(spelling, found, strict=True))
+    return [s for i, s in enumerate(out) if s not in out[:i]]
 
 
 def _joined(gap: str) -> bool:
-    return gap.strip(" \t\u00a0") == ""
+    return not gap.strip(" \t\u00a0") or gap in ("-", "\u2010", "\u2011", "'", "\u2019")
 
 
-def _extends(word: _Word, gap: str, allowed: frozenset[str]) -> bool:
-    return _joined(gap) and word.raw[0].isupper() and word.folded not in allowed
+def _within_name(gap: str) -> bool:
+    return _joined(gap) or not gap.strip(" .,\t\n\u00a0")
 
 
 def _find_name(name: str, words: list[_Word]) -> list[_Named]:
-    out: list[_Named] = []
-    for spelling in _spellings(name):
+    """Where the name is written. Clean means nothing beside it makes it a longer name."""
+    out: dict[int, _Named] = {}
+    places: dict[str, list[int]] = {}
+    firsts = {s[0].folded for s in _spellings(name) if s}
+    for i, w in enumerate(words):
+        if w.folded in firsts:
+            places.setdefault(w.folded, []).append(i)
+    for spelling in filter(None, _spellings(name)):
         size = len(spelling)
-        for i in range(len(words) - size + 1):
+        for i in places.get(spelling[0].folded, ()):
             run = words[i : i + size]
-            if any(a.folded != b.folded for a, b in zip(spelling, run, strict=True)):
+            if [w.folded for w in run] != [w.folded for w in spelling]:
                 continue
-            if any(w.gap.strip(" .,'\t\n\u00a0") for w in run[1:]):
+            if not all(_within_name(w.gap) for w in run[1:]):
                 continue
-            before = i > 0 and _extends(words[i - 1], run[0].gap, _BEFORE)
-            after = i + size < len(words) and _extends(words[i + size], words[i + size].gap, _ROLES)
-            clean = _same_accents(spelling, run) and not before and not after
-            out.append(_Named(i, i + size, clean))
-    return out
+            before, after = words[i - 1] if i else None, words[i + size : i + size + 1]
+            longer = before is not None and _joined(run[0].gap) and before.capital
+            if longer and before is not None:
+                # "Chi Nguyen Lan" addresses Nguyen Lan, but "Anh Minh Nguyen" is one name.
+                polite = before.folded in _HONORIFIC and run[0].folded in _FAMILY
+                longer = not (polite or before.folded in _JOB | _FUNCTION)
+            longer = longer or any(
+                _joined(w.gap) and w.capital and w.folded not in _JOB | _FUNCTION for w in after
+            )
+            named = _Named(i, i + size, _same_accents(spelling, run) and not longer)
+            if i not in out or named.clean:
+                out[i] = named
+    return [out[i] for i in sorted(out)]
 
 
-def _another_name(words: list[_Word], start: int, end: int, own: set[str]) -> bool:
-    """Two capitalised words in a row that are not theirs: another person, or a company."""
-    for a, b in zip(words[start:end], words[start + 1 : end], strict=False):
-        pair = (a, b)
-        if (
-            _joined(b.gap)
-            and all(w.raw[0].isupper() for w in pair)
-            and not any(w.folded in own or w.folded in _BEFORE for w in pair)
-        ):
-            return True
-    return False
+def _runs(words: list[_Word]) -> Iterator[tuple[int, int]]:
+    """Capitalised words in a row, allowing "J. Sample" and "Jan van Berg"."""
+    i, n = 0, len(words)
+    while i < n:
+        if not words[i].capital:
+            i += 1
+            continue
+        end = i + 1
+        while end < n:
+            w = words[end]
+            initial = len(words[end - 1].raw) == 1 and w.gap == ". "
+            if w.capital and (_joined(w.gap) or initial):
+                end += 1
+            elif (
+                w.folded in _PARTICLES
+                and end + 1 < n
+                and words[end + 1].capital
+                and _joined(w.gap)
+                and _joined(words[end + 1].gap)
+            ):
+                end += 2
+            else:
+                break
+        yield i, end
+        i = end
+
+
+def _name_words(words: Sequence[_Word]) -> list[_Word]:
+    """What is left of a run of capitals once titles and page words are taken away."""
+    rest = [w for w in words if w.folded not in _JOB | _PAGE]
+    while rest and (
+        rest[0].folded in _FUNCTION
+        or (len(rest) > 1 and rest[0].folded in _HONORIFIC and rest[1].folded in _FAMILY)
+    ):
+        rest = rest[1:]
+    return rest
+
+
+def _others(words: list[_Word], own: frozenset[str]) -> list[int]:
+    """Where someone who is not this person may be named. Companies can be caught too."""
+    found: set[int] = set()
+
+    def is_other(part: Sequence[_Word], at_least: int) -> bool:
+        rest = _name_words(part)
+        return len(rest) >= at_least and not {w.folded for w in rest} <= own
+
+    for start, end in _runs(words):
+        after_place = start > 0 and words[start - 1].folded in _PLACE_BEFORE
+        if not (after_place and _joined(words[start].gap)) and is_other(words[start:end], 2):
+            found.add(start)
+    lines = [i for i, w in enumerate(words) if i == 0 or "\n" in w.gap]
+    for start, end in zip(lines, [*lines[1:], len(words)], strict=True):
+        line = words[start:end]
+        short = len(line) <= MAX_NAME_LINE
+        if short and all(w.capital or w.folded in _PARTICLES for w in line) and is_other(line, 1):
+            found.add(start)
+    for i in range(len(words) - 1):
+        # "Minh is ..." at the start of a sentence. "M\u00ecnh" is "I", not the name Minh.
+        opens = i == 0 or _STOP.search(words[i].gap)
+        subject = opens and words[i].capital and words[i + 1].folded in _VERBS
+        if subject and words[i].raw.casefold() != "m\u00ecnh" and is_other(words[i : i + 1], 1):
+            found.add(i)
+    return sorted(found)
 
 
 def names_person(name: str, page: Page | None, aliases: Sequence[str] = ()) -> Check:
     """checked: the page names them. open: cannot tell from here. absent: it names someone else."""
-    tokens = set(fold(name).split())
+    tokens = fold(name).split()
     if page is None or len(tokens) < 2:
         return "open"
     title, text = _words(page.title), _words(page.text)
@@ -171,10 +293,22 @@ def names_person(name: str, page: Page | None, aliases: Sequence[str] = ()) -> C
     present = {t for w in (*title, *text) for t in w.folded.split()}
     everything = f" {fold(page.title)} {fold(page.text)} "
     nicknamed = any(fold(a) and f" {fold(a)} " in everything for a in aliases)
-    # A nickname or the same words apart is a hint, never a confirmation.
-    if found or nicknamed or tokens <= present or len(page.text) < MIN_PAGE_TEXT:
+    # A nickname, a missing middle name, or the words apart is a hint, never a confirmation.
+    if found or nicknamed or {tokens[0], tokens[-1]} <= present or len(page.text) < MIN_PAGE_TEXT:
         return "open"
     return "absent"
+
+
+def names_agree(name: str, written: str) -> bool:
+    """Whether a profile's own name field is this name, in any order and with or without accents."""
+    words = _words(re.sub(r"\([^)]*\)", " ", written))
+    if any(f.clean and f.end - f.start == len(words) for f in _find_name(name, words)):
+        return True
+    if not names_match(name, " ".join(w.raw for w in words)):
+        return False
+    short, long = sorted((_words(name), words), key=len)
+    known = [_marks(w.raw) for w in long]
+    return not (_accented(short) and _accented(long)) or all(_marks(w.raw) in known for w in short)
 
 
 def handle_matches(handle: str, name: str) -> bool:
@@ -195,44 +329,100 @@ def handle_matches(handle: str, name: str) -> bool:
     return len(flat) >= MIN_HANDLE and spells(flat, tokens, 0)
 
 
-def is_about(name: str, page: Page) -> bool:
-    """The whole page is this person's: its title is their name, or its address is."""
-    for segment in _SEGMENTS.split(page.title):
-        words = [w for w in _words(segment) if w.folded]
-        while words and words[-1].folded in _OWN_PAGE:
-            words.pop()
-        while words and words[0].folded in _BEFORE and len(words) > 2:
-            words.pop(0)
-        if any(f.clean and f.end - f.start == len(words) for f in _find_name(name, words)):
-            return True
+def _is_name(name: str, title: str) -> bool:
+    """A title or heading that is this name, perhaps with a greeting or a job beside it."""
+    own = frozenset(fold(name).split())
+    for segment in _SEGMENTS.split(title):
+        pieces = [_words(piece) for piece in segment.split(",")]
+        for words in pieces:
+            while words and words[-1].folded in _OWN_PAGE:
+                words = words[:-1]
+            while len(words) > 2 and words[0].folded in _FUNCTION | _JOB:
+                words = words[1:]
+            whole = any(f.clean and f.end - f.start == len(words) for f in _find_name(name, words))
+            if whole and not any(_others(p, own) for p in pieces):
+                return True
+    return False
+
+
+def _address(url: str) -> tuple[str, str]:
     try:
-        labels = (urlsplit(page.url).hostname or "").split(".")[:-1]
+        parts = urlsplit(url)
+        return (parts.hostname or "").lower().rstrip(".").removeprefix("www."), parts.path
     except ValueError:
+        return "", ""
+
+
+def _is_hosted(host: str) -> bool:
+    return any(host == h or host.endswith("." + h) for h in HOSTED_SITES)
+
+
+def _address_is_theirs(name: str, url: str) -> bool:
+    host, path = _address(url)
+    parts = host.split(".")[:-1]
+    if _is_hosted(host):
+        parts += [path.strip("/").split("/")[0]]
+    return any(handle_matches(part, name) for part in parts)
+
+
+def is_about(name: str, page: Page) -> bool:
+    """The page is about this person: its title is their name, or its address is."""
+    return _is_name(name, page.title) or _address_is_theirs(name, page.url)
+
+
+def is_own_site(name: str, page: Page) -> bool:
+    """The person runs this page. A profile on someone else's site is about them but not theirs."""
+    host, path = _address(page.url)
+    front = _FRONT.fullmatch(path) is not None or host in LINK_PAGES
+    named = _is_name(name, page.title) or _is_name(name, page.heading)
+    return _address_is_theirs(name, page.url) or (front and named)
+
+
+def _site_key(name: str, site: str) -> str:
+    """What an address on this person's site starts with. Shared hosts need the path too."""
+    host, path = _address(site)
+    theirs = any(handle_matches(part, name) for part in host.split(".")[:-1])
+    return host if theirs else host + path.rstrip("/")
+
+
+def _same_line(words: list[_Word], name: str, org: str) -> bool:
+    wanted = fold(org).split()
+    if not wanted or set(wanted) <= _COMMON_ORGS:
         return False
-    return any(handle_matches(label, name) for label in labels)
+    names = [f for f in _find_name(name, words) if f.clean]
+    line, lines = 0, []
+    for w in words:
+        line += "\n" in w.gap
+        lines.append(line)
+    with_name = {lines[f.start] for f in names}
+    for i in range(len(words) - len(wanted) + 1):
+        if words[i].folded != wanted[0] or lines[i] not in with_name:
+            continue
+        end = i + len(wanted)
+        longer = end < len(words) and _joined(words[end].gap) and words[end].capital
+        if [w.folded for w in words[i:end]] == wanted and words[i].capital and not longer:
+            return True
+    return False
 
 
 def same_person(
-    name: str, page: Page | None, *, site: str | None, org: str, aliases: Sequence[str] = ()
+    name: str, page: Page | None, *, site: str, org: str, aliases: Sequence[str] = ()
 ) -> Check:
     """Like `names_person`, but checked needs a second tie: their site or their organization.
 
     Names repeat, so a page that only shares the name may be about anyone who has it.
     """
+    key = _site_key(name, site) if site else ""
+    if page and key:
+        host, path = _address(page.url)
+        if re.match(rf"(?:[\w-]+\.)*{re.escape(key)}(?![\w.-])", host + path):
+            return "checked"
     named = names_person(name, page, aliases)
     if page is None or named != "checked":
         return named
-    if site and re.search(rf"(?<![\w-]){re.escape(site)}(?![\w-])", f"{page.url} {page.html}"):
+    if key and re.search(rf"(?<![\w-]){re.escape(key)}(?![\w-])", page.html):
         return "checked"
-    words = [w for w in _words(f"{page.title}\n{page.text}") if w.folded]
-    wanted = fold(org).split()
-    names = [f for f in _find_name(name, words) if f.clean]
-    for i in range(len(words) - len(wanted) + 1 if wanted else 0):
-        if [w.folded for w in words[i : i + len(wanted)]] == wanted and any(
-            abs(i - f.start) <= NEAR_WORDS for f in names
-        ):
-            return "checked"
-    return "open"
+    return "checked" if _same_line(_words(f"{page.title}\n{page.text}"), name, org) else "open"
 
 
 def check_evidence(name: str, quote: str, page: Page | None, aliases: Sequence[str] = ()) -> Check:
@@ -241,38 +431,59 @@ def check_evidence(name: str, quote: str, page: Page | None, aliases: Sequence[s
     This proves the page says the words, not that the words prove the trait; the reader sees both.
     """
     named = names_person(name, page, aliases)
-    wanted = [w.folded for w in _words(quote) if w.folded]
+    wanted = [w.folded for w in _words(quote)]
     if page is None or named != "checked":
         return named
     if len(wanted) < MIN_QUOTE_WORDS:
         return "open"
-    words = [w for w in _words(page.text) if w.folded]
-    size, own = len(wanted), set(fold(name).split())
+    words = _words(page.text)
+    size = len(wanted)
     starts = [
         i
-        for i in range(len(words) - size + 1)
-        if words[i].folded == wanted[0] and [w.folded for w in words[i : i + size]] == wanted
+        for i, w in enumerate(words)
+        if w.folded == wanted[0] and [x.folded for x in words[i : i + size]] == wanted
     ]
-    if starts and is_about(name, page):
-        return "checked"
-    names = [f for f in _find_name(name, words) if f.clean]
-    linked = any(_linked(words, f, i, i + size, own) for i in starts for f in names)
-    return "checked" if linked else "open"
+    if not starts:
+        return "open"
+    mine = [f for f in _find_name(name, words) if f.clean]
+    others = _others(words, frozenset(fold(name).split()))
+    about = is_about(name, page)
+    theirs = any(_belongs(words, mine, others, i, i + size, about) for i in starts)
+    return "checked" if theirs else "open"
 
 
-def _linked(words: list[_Word], name: _Named, start: int, end: int, own: set[str]) -> bool:
-    if name.end <= start:
-        near = start - name.end <= NEAR_WORDS
-        return near and not _another_name(words, name.end, start, own)
-    if name.start >= end:
+def _belongs(
+    words: list[_Word], mine: list[_Named], others: list[int], start: int, end: int, about: bool
+) -> bool:
+    """Whether the words from start to end are said about this person rather than someone else."""
+
+    def other_in(a: int, b: int) -> bool:
+        return bisect_left(others, b) > bisect_left(others, a)
+
+    def back_to(stop: re.Pattern[str] | str, times: int = 1) -> int:
+        i = start
+        while i > 0:
+            times -= bool(re.search(stop, words[i].gap))
+            if times == 0:
+                break
+            i -= 1
+        return i
+
+    if start in others[bisect_left(others, start) : bisect_right(others, start)]:
+        return False  # the quote opens with another name
+    after = bisect_left(mine, start, key=lambda f: f.start)
+    following = mine[after] if after < len(mine) else None
+    if following and following.end <= end:
+        return not other_in(start, following.start)
+    if following and following.start >= end:
         # A role before a name ("our co-founder, Lan") counts only inside the same sentence.
-        between = [w.gap for w in words[end : name.start + 1]]
-        if any(re.search(r"[.!?\n]", gap) for gap in between):
-            return False
-        first = start
-        while first > 0 and not re.search(r"[.!?\n]", words[first].gap):
-            first -= 1
-        return not _another_name(words, first, start, own) and not _another_name(
-            words, end, name.start, own
-        )
-    return not _another_name(words, start, name.start, own)
+        gaps = (w.gap for w in words[end : min(following.start + 1, end + NEAR_WORDS)])
+        if following.start - end < NEAR_WORDS and not any(_STOP.search(g) for g in gaps):
+            return not other_in(back_to(_STOP), following.start)
+    before = mine[after - 1] if after else None
+    if before and before.end <= start:
+        near = about or start - before.end <= NEAR_WORDS
+        if near and not other_in(before.end, start):
+            return True
+    # On a page about them, only a name right above the quote takes it away.
+    return about and not other_in(back_to("\n", 2), start)

@@ -131,6 +131,7 @@ const card = p => {
     more.disabled = false;
     more.textContent = 'Show their content';
     if (!r) return;
+    if ($('status').className === 'bad') say('');
     p.content = r;
     more.hidden = true;
     box.replaceChildren(...contentBlock(r));
@@ -169,7 +170,7 @@ const show = () => {
   const google = q => 'https://www.google.com/search?q=' + encodeURIComponent('site:linkedin.com/in ' + q);
   $('about').replaceChildren(
     el('p', {}, 'Looked for: ' + v.traits.join('; ')),
-    el('p', {}, `${v.people.length} ${v.people.length === 1 ? 'person' : 'people'}.${left} “Quote found” means the page has those words about them; read the quote to judge. This is never a complete list.`),
+    el('p', {}, `${v.people.length} ${v.people.length === 1 ? 'person' : 'people'}.${left} “Quote found” means the page names them and has those words; open it before you rely on it. This is never a complete list.`),
     v.web_searches.length ? el('p', {}, 'Continue on LinkedIn through Google: ', v.web_searches.flatMap((q, i) => [i ? ' · ' : '', link(google(q), q)])) : '',
     ...v.notes.map(n => el('p', {className: 's-no'}, n)));
   $('people').replaceChildren(...v.people.map(card));

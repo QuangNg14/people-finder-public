@@ -23,10 +23,17 @@ from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 
 import httpx
 
-from core.evidence import Page, handle_matches, is_about, names_person
+from core.evidence import (
+    LINK_PAGES,
+    Page,
+    handle_matches,
+    is_own_site,
+    names_agree,
+    names_person,
+)
 from core.http import SourceError
 from core.models import SourceName
-from core.resolve import canonical_url, names_match, personal_domain
+from core.resolve import canonical_url, personal_domain
 from core.sources import SOURCES
 from core.sources.github import GitHub
 
@@ -45,7 +52,6 @@ NO_FETCH = (
     "linkedin.com", "facebook.com", "fb.com", "instagram.com", "threads.net", "threads.com",
     "x.com", "twitter.com", "tiktok.com",
 )  # fmt: skip
-LINK_PAGES = ("linktr.ee", "beacons.ai", "bio.link", "about.me")
 
 _SLUG = r"([\w.%-]+)"
 _PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
@@ -88,7 +94,7 @@ class Link:
 
 def _host(url: str) -> str:
     try:
-        return (urlsplit(url).hostname or "").lower().removeprefix("www.")
+        return (urlsplit(url).hostname or "").lower().rstrip(".").removeprefix("www.")
     except ValueError:  # malformed, such as "https://[bad"
         return ""
 
@@ -149,28 +155,39 @@ class _Reader(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.links: list[tuple[str, bool]] = []
         self.text: list[str] = []
-        self.title: list[str] = []
+        self.titles: list[str] = []  # the first is the page's; icons have titles too
+        self.headings: list[str] = []
         self._skip = 0
         self._in_title = False
+        self._in_heading = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = dict(attrs)
         if tag in ("a", "link") and a.get("href"):
             self.links.append((a["href"] or "", "me" in (a.get("rel") or "").lower().split()))
         self._skip += tag in ("script", "style", "noscript")
-        self._in_title = tag == "title"
+        if tag == "title":
+            self._in_title = True
+            self.titles.append("")
+        if tag == "h1":
+            self._in_heading = True
+            self.headings.append("")
 
     def handle_endtag(self, tag: str) -> None:
         if tag in ("script", "style", "noscript"):
             self._skip = max(0, self._skip - 1)
         if tag == "title":
             self._in_title = False
+        if tag == "h1":
+            self._in_heading = False
 
     def handle_data(self, data: str) -> None:
         if self._in_title:
-            self.title.append(data)
+            self.titles[-1] += data
         elif not self._skip:
             self.text.append(data)
+            if self._in_heading:
+                self.headings[-1] += data
 
 
 def _read(html: str) -> _Reader:
@@ -219,9 +236,10 @@ def fetch_page(url: str) -> Page | None:
                             break
                     html = body.decode(resp.encoding or "utf-8", errors="replace")
                     reader = _read(html)
-                    title = " ".join("".join(reader.title).split())
+                    title = " ".join("".join(reader.titles[:1]).split())
+                    heading = " ".join("".join(reader.headings[:1]).split())
                     lines = (" ".join(t.split()) for t in reader.text)
-                    return Page(current, title, "\n".join(filter(None, lines)), html)
+                    return Page(current, title, "\n".join(filter(None, lines)), html, heading)
     except (httpx.HTTPError, httpx.InvalidURL, ValueError, LookupError) as exc:
         log.info("page not read: %s", type(exc).__name__)
     return None
@@ -264,10 +282,10 @@ def _site_links(name: str, website: str, known: Iterable[str]) -> list[Link]:
     page = fetch_page(website)
     if page is None:
         return []
-    if not is_about(name, page):
+    if not is_own_site(name, page):
         if names_person(name, page) != "checked":
             return []
-        # A company, podcast, or event site: its accounts are its own, so keep only their name's.
+        # A company, podcast, or event page: its accounts are its own, so keep only their name's.
         return [
             replace(x, basis="site")
             for x in own_links(page.html, website, name, known)
@@ -282,7 +300,7 @@ def _site_links(name: str, website: str, known: Iterable[str]) -> list[Link]:
     linked = fetch_page(hub) if hub else None
     if hub and linked:
         # A link page under their name lists only their accounts; another may be a colleague's.
-        basis: Basis = "own" if named or is_about(name, linked) else "site"
+        basis: Basis = "own" if named or is_own_site(name, linked) else "site"
         found += [replace(x, basis=basis) for x in own_links(linked.html, hub, name, known)]
     return found
 
@@ -315,14 +333,14 @@ def collect_links(
         for url, record in (listed or {}).items()
         if (link := profile_link(url))
     ]
-    known = [x.handle for x in found]
+    known = [x.handle for x in found if x.basis == "own"]
     if website and not on_host(website, NO_FETCH):
         found += _site_links(name, website, known)
     github = next((x for x in sorted(found, key=_strength) if x.platform == "github"), None)
     if github:
         payload, accounts = _github_accounts(github.handle)
         on_github = str(payload.get("name") or "")
-        if names_match(on_github, name):
+        if names_agree(name, on_github):
             domain = personal_domain(website)
             agrees = domain is not None and domain == personal_domain(payload.get("blog"))
             basis: Basis = "own" if github.basis == "own" or agrees else "search"

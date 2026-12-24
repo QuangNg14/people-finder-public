@@ -2,9 +2,20 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
-from core.evidence import Page, check_evidence, is_about, names_person, scrub
+from core.evidence import (
+    Page,
+    check_evidence,
+    is_about,
+    is_own_site,
+    names_agree,
+    names_person,
+    same_person,
+    scrub,
+)
 
 FILLER = "nothing to see in this sentence, it only makes the page long enough. " * 40
 QUOTE = "co-founder of Example Tools"
@@ -130,3 +141,175 @@ def test_contact_details_are_removed(private: str) -> None:
 )  # fmt: skip
 def test_dates_and_figures_stay(kept: str) -> None:
     assert scrub(kept) == kept
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("Nguy\u1ec5n Lan", "Nguy\u1ec5n Lan\nTh\u1ef1c t\u1eadp sinh\nNguy\u1ec5n Minh\n{q}"),
+        ("Anna Smith", "Anna Smith, intern\nJohn Smith, {q}"),
+        ("Lan Example", "Lan Example\nIntern\nMinh\n{q}"),
+        ("Lan Example", "Lan Example\nIntern\nTu\u1ea5n Anh\n{q}"),
+        ("Lan Example", "Lan Example\nIntern\nJ. Sample\n{q}"),
+        ("Lan Example", "Lan Example\nIntern\nJan van Berg\n{q}"),
+        ("Lan Example", "Lan Example\nIntern\nMinh\nSample\n{q}"),
+        ("Lan Example", "Lan Example is an intern. Minh is {q}."),
+        ("Lan Example", "Lan Example is an intern. CEO Minh Sample, {q}."),
+    ],
+)
+def test_no_kind_of_neighbour_lends_their_fact(name: str, text: str) -> None:
+    assert check_evidence(name, QUOTE, _page(text.format(q=QUOTE) + "\n" + FILLER)) == "open"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Other speakers: Minh Sample, {q}",
+        "Minh Sample\n{q}",
+        "Your host\nMinh\n{q}",
+        "Minh is {q}.",
+    ],
+)
+def test_a_page_titled_with_their_name_still_mentions_others(text: str) -> None:
+    page = _page(
+        f"Lan Example is an intern.\n{FILLER}\n{text.format(q=QUOTE)}", "Lan Example | DevConf"
+    )
+    assert check_evidence("Lan Example", QUOTE, page) == "open"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Lan Example\nSenior Software Engineer\nBased in Ho Chi Minh City",
+        "Lan Example\nHead of Product at Sample Corp\nBased in Ho Chi Minh City",
+        "Lan Example lives and works at Sample Corp in Vietnam. She is based in Ho Chi Minh City.",
+        "Lan Example\nCTO & Co-Founder\nLinkedIn\nBased in Ho Chi Minh City",
+    ],
+)
+def test_job_titles_and_companies_are_not_other_people(text: str) -> None:
+    quote = "Based in Ho Chi Minh City"
+    assert check_evidence("Lan Example", quote, _page(text + "\n" + FILLER)) == "checked"
+
+
+@pytest.mark.parametrize(
+    ("name", "written"),
+    [
+        ("Nguy\u1ec5n Minh Anh", "Minh Anh Nguyen"),
+        ("Minh Anh Nguyen", "Nguy\u1ec5n Minh Anh"),
+        ("Jean-Luc Example", "Jean-Luc Example"),
+        ("Jean Luc Example", "Jean-Luc Example"),
+        ("Lan O'Sample", "Lan O\u2019Sample"),
+        ("Nguy\u1ec5n Lan", "Ch\u1ecb Nguy\u1ec5n Lan"),
+    ],
+)
+def test_name_order_and_hyphens_do_not_hide_a_person(name: str, written: str) -> None:
+    page = _page(f"{written} is {QUOTE}. {FILLER}")
+    assert check_evidence(name, QUOTE, page) == "checked"
+
+
+def test_a_missing_middle_name_is_a_question_not_a_no() -> None:
+    page = _page(f"Lan Nguyen is {QUOTE}. {FILLER}")
+    assert check_evidence("Nguy\u1ec5n Th\u1ecb Lan", QUOTE, page) == "open"
+
+
+@pytest.mark.parametrize(
+    ("name", "other"),
+    [
+        ("Minh Nguyen", "Anh Minh Nguyen"),
+        ("Pierre Martin", "Jean-Pierre Martin"),
+        ("Anna Smith", "Anna Smith-Jones"),
+    ],
+)
+def test_a_longer_name_is_someone_else(name: str, other: str) -> None:
+    assert check_evidence(name, QUOTE, _page(f"{other} is {QUOTE}. {FILLER}")) == "open"
+
+
+@pytest.mark.parametrize(
+    ("name", "written", "same"),
+    [
+        ("Lan Nguyen", "Nguy\u1ec5n Lan", True),
+        ("Lan Nguyen", "Lan Nguyen (she/her)", True),
+        ("Lan Example", "Lan T. Example", True),
+        ("Ph\u1ea1m Dung", "Ph\u1ea1m D\u0169ng", False),
+        ("Lan Example", "Example Corp", False),
+        ("Lan Example", "", False),
+    ],
+)
+def test_two_written_names_agree(name: str, written: str, same: bool) -> None:
+    assert names_agree(name, written) is same
+
+
+@pytest.mark.parametrize(
+    ("title", "heading", "url", "own"),
+    [
+        ("Lan Example, Product Designer", "", "https://lx.example.net/", True),
+        ("Hi, I'm Lan Example", "", "https://lx.example.net/", True),
+        ("Home", "Lan Example", "https://lx.example.net/", True),
+        ("Home", "", "https://lanexample.com/about", True),
+        ("Links", "", "https://linktr.ee/lanexample", True),
+        ("Blog", "", "https://lanexample.github.io/", True),
+        ("Lan Example | Minh Cast", "", "https://cast.example.net/episodes/12", False),
+        ("Lan Example, Minh Sample", "", "https://cast.example.net/", False),
+        ("Example Corp", "Our team", "https://corp.example.net/", False),
+    ],
+)
+def test_which_pages_a_person_runs(title: str, heading: str, url: str, own: bool) -> None:
+    assert is_own_site("Lan Example", Page(url, title, "x", "", heading)) is own
+
+
+def _news(text: str, html: str = "") -> Page:
+    return Page("https://news.example/1", "News", f"{text}\n{FILLER}", html)
+
+
+def test_a_namesake_in_the_news_is_never_confirmed() -> None:
+    arrest = "Police arrested Lan Example on Monday."
+    for org, more in (("Google", "Follow us on Google News"), ("Facebook", "Facebook"),
+                      ("Base", "The base is closed")):  # fmt: skip
+        page = _news(f"{arrest}\n{more}")
+        assert same_person("Lan Example", page, site="", org=org) == "open"
+    page = _news(f"{arrest} Follow Google News.")
+    assert same_person("Lan Example", page, site="", org="Google") == "open"
+    page = _news(arrest, '<a href="https://dev.to/other">x</a>')
+    assert same_person("Lan Example", page, site="https://dev.to/lanx", org="") == "open"
+
+
+def test_a_second_tie_confirms_content() -> None:
+    page = _news("Lan Example of Example Tools spoke.")
+    assert same_person("Lan Example", page, site="", org="Example Tools") == "checked"
+    page = _news("Lan Example spoke.", '<a href="https://www.lanx.example.net/talks">x</a>')
+    assert same_person("Lan Example", page, site="https://lanx.example.net/", org="") == "checked"
+    post = Page("https://lanx.example.net/post", "Notes", FILLER, "")
+    assert same_person("Lan Example", post, site="https://lanx.example.net/", org="") == "checked"
+
+
+def test_a_repetitive_page_is_read_quickly() -> None:
+    rows = "\n".join(f"Lan Example\nIntern\nMinh Sample\n{QUOTE}" for _ in range(20_000))
+    began = time.monotonic()
+    assert check_evidence("Lan Example", QUOTE, _page(rows)) == "open"
+    assert time.monotonic() - began < 5
+
+
+@pytest.mark.parametrize(
+    "private",
+    ["lan [at] example [dot] org", "0900,000,000", "0900\u00b7000\u00b7000", "+84.900.000.000",
+     "84.900.000.000"],
+)  # fmt: skip
+def test_disguised_contact_details_are_removed(private: str) -> None:
+    assert scrub(f"Reach Lan: {private} today") == "Reach Lan: today"
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [
+        "\u0111\u1ea1t 10.000.000 l\u01b0\u1ee3t t\u1ea3i",
+        "Meetup 2026-02-17 19:30",
+        "raised 10,000,000 dollars",
+        "in 2015, 2016, 2017",
+    ],
+)
+def test_large_numbers_and_times_stay(kept: str) -> None:
+    assert scrub(kept) == kept
+
+
+def test_a_phone_after_a_date_is_still_removed() -> None:
+    assert scrub("On 2026-02-17 0900 000 000 rang") == "On 2026-02-17 rang"

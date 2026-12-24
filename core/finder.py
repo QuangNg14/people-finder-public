@@ -16,7 +16,7 @@ from typing import Any
 from core.ask import ClaudeError, parse_description, web_content, web_people
 from core.content import ContentRequest, fetch_content
 from core.engine import run_sources
-from core.evidence import Page, check_evidence, is_about, same_person, scrub
+from core.evidence import HOSTED_SITES, Page, check_evidence, is_about, same_person, scrub
 from core.links import collect_links, fetch_page, on_host, page_key, profile_link
 from core.models import Hit, SourceName, SourceQuery
 from core.people import Criteria, PeopleResult, Person, find_people, web_queries
@@ -44,7 +44,10 @@ KINDS = {"episode": "podcast", "article": "news", "publication": "paper", "repo"
          "release": "code"}  # fmt: skip
 
 # Links here are a phone number or an inbox, whatever they are listed as.
-CONTACT_HOSTS = ("zalo.me", "wa.me", "whatsapp.com", "t.me", "m.me", "viber.com")
+CONTACT_HOSTS = (
+    "zalo.me", "wa.me", "wa.link", "whatsapp.com", "t.me", "telegram.me", "m.me", "messenger.com",
+    "viber.com", "signal.me", "line.me",
+)  # fmt: skip
 SOURCE_NAMES = {
     SourceName.ORCID: "ORCID", SourceName.OPENALEX: "OpenAlex", SourceName.GITHUB: "GitHub",
     SourceName.EXA: "Exa", SourceName.ITUNES: "Apple Podcasts",
@@ -55,10 +58,18 @@ SOURCE_NAMES = {
 Progress = Callable[[str], None]
 
 
+def _is_web(url: str) -> bool:
+    return url.startswith(("https://", "http://")) and not on_host(url, CONTACT_HOSTS)
+
+
 def _website(url: str) -> str:
     """A personal site as a plain web link, or nothing."""
-    web = url.startswith(("https://", "http://")) and not on_host(url, CONTACT_HOSTS)
-    return url if web and personal_domain(url) else ""
+    if not _is_web(url) or profile_link(url):
+        return ""
+    if on_host(url, HOSTED_SITES):
+        # On these services the site is a person's only below the front page.
+        return "" if page_key(url) in HOSTED_SITES else url
+    return url if personal_domain(url) else ""
 
 
 def _name_key(name: str) -> str:
@@ -79,6 +90,7 @@ def _registry_notes(found: PeopleResult) -> list[str]:
     silent = [x for x in found.steps if x.found is None and not x.read and x.note]
     unkeyed = [x for x in silent if x.note.startswith("missing_key")]
     failed = [x for x in silent if not x.note.startswith(("missing_key", "empty", "skipped"))]
+    failed += [x for x in found.steps if " failed (" in x.note]
     return _coverage(
         (SOURCE_NAMES.get(x.source, x.source) for x in failed),
         (SOURCE_NAMES.get(x.source, x.source) for x in unkeyed),
@@ -86,7 +98,7 @@ def _registry_notes(found: PeopleResult) -> list[str]:
 
 
 def _pages(urls: Iterable[str]) -> dict[str, Page | None]:
-    unique = list(dict.fromkeys(u for u in urls if u.startswith(("https://", "http://"))))
+    unique = list(dict.fromkeys(filter(_is_web, urls)))
     with ThreadPoolExecutor(max_workers=PAGE_WORKERS) as pool:
         return dict(zip(unique, pool.map(fetch_page, unique), strict=True))
 
@@ -180,7 +192,12 @@ def _from_registry(p: Person) -> dict[str, Any]:
         for m in p.matches
     ]
     handles = p.entity.handles
-    listed = {str(u): h.url for h in p.entity.hits for u in h.payload.get("links") or []}
+    listed = {
+        str(u): h.url
+        for h in p.entity.hits
+        for u in h.payload.get("links") or []
+        if _is_web(str(u))
+    }
     website = next((u for u in listed if _website(u) and not profile_link(u)), "")
     return _person(
         p.entity.display_name,
@@ -319,13 +336,16 @@ def _identified(person: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]
     github = ids.get("github") or next(
         (x["handle"] for x in own if x["platform"] == "github"), None
     )
-    openalex = ids.get("openalex")
+    openalex, notes = ids.get("openalex"), []
     if not openalex and ids.get("orcid"):
         author = SOURCES[SourceName.OPENALEX].fetch(f"orcid:{ids['orcid']}")
         openalex = author.payload.get("openalex_id") if author else None
+        if not openalex:
+            notes.append("OpenAlex returned no record for their ORCID, so papers may be missing.")
     outcomes = fetch_content(ContentRequest(openalex=openalex, github=github))
     failed = [o.label for o in outcomes if not o.status.startswith(("ok", "empty"))]
-    return [_hit_item(h, "record") for o in outcomes for h in o.hits], _coverage(failed, [])
+    items = [_hit_item(h, "record") for o in outcomes for h in o.hits]
+    return items, notes + _coverage(failed, [])
 
 
 def _by_name(name: str) -> tuple[list[dict[str, Any]], list[str]]:
@@ -349,11 +369,11 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
     def from_web() -> tuple[list[dict[str, Any]], str, list[str]]:
         found = web_content(name, str(person.get("headline") or ""), website, aliases)
         pages = _pages(i["url"] for i in found["items"])
-        site, items = personal_domain(website), []
+        items = []
         for i in found["items"]:
             if i["url"] not in pages:
                 continue
-            check = same_person(name, pages[i["url"]], site=site, org=org, aliases=aliases)
+            check = same_person(name, pages[i["url"]], site=website, org=org, aliases=aliases)
             if check != "absent":
                 items.append(i | {"title": scrub(i["title"]), "check": check})
         return items, found["website"], found["profiles"]

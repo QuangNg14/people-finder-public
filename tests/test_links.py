@@ -188,6 +188,81 @@ def test_a_page_that_trickles_in_is_given_up(monkeypatch: pytest.MonkeyPatch) ->
         assert fetch_page(SITE) is None
 
 
+@pytest.mark.parametrize("name", ["Nguy\u1ec5n Lan", "Lan Nguyen (she/her)", "Lan Nguyen"])
+def test_a_github_name_in_another_order_is_still_theirs(name: str) -> None:
+    url = "https://github.com/lanx"
+    user = {"login": "lanx", "html_url": url, "name": name}
+    accounts = [{"provider": "x", "url": "https://x.com/lanx"}]
+    with respx.mock(assert_all_called=False) as router:
+        router.get("https://api.github.com/users/lanx").mock(
+            return_value=httpx.Response(200, json=user)
+        )
+        router.get("https://api.github.com/users/lanx/social_accounts").mock(
+            return_value=httpx.Response(200, json=accounts)
+        )
+        found = collect_links("Lan Nguyen", None, [], listed={url: url})
+    assert {(x.platform, x.basis) for x in found} == {("github", "own"), ("x", "own")}
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        "<title>Lan Example, Product Designer</title>",
+        "<title>Hi, I'm Lan Example</title>",
+        "<title>Home</title><h1>Lan <b>Example</b></h1>",
+    ],
+)
+def test_a_personal_home_page_is_theirs_however_it_is_titled(html: str) -> None:
+    html += '<a rel="me" href="https://x.com/lx">x</a><a href="https://x.com/other">y</a>'
+    with respx.mock(assert_all_called=False) as router:
+        router.get(SITE).mock(return_value=httpx.Response(200, html=html))
+        found = collect_links("Lan Example", SITE, [])
+    assert [(x.handle, x.basis) for x in found] == [("lx", "own")]
+
+
+def test_a_guest_page_does_not_give_away_the_hosts_accounts() -> None:
+    url = "https://cast.example.net/episodes/12"
+    html = """<title>Lan Example | Minh Cast</title><a rel="me" href="https://x.com/minhcast">x</a>
+      <a href="https://zalo.me/0900000000">Zalo</a>"""
+    with respx.mock(assert_all_called=False) as router:
+        router.get(url).mock(return_value=httpx.Response(200, html=html))
+        assert collect_links("Lan Example", url, []) == []
+
+
+def test_a_search_guess_does_not_become_theirs_because_their_site_links_it() -> None:
+    html = """<title>Lan Example</title><a href="https://x.com/minhcast">my podcast</a>
+      <a href="https://x.com/examplecorp">work</a>"""
+    with respx.mock(assert_all_called=False) as router:
+        router.get(SITE).mock(return_value=httpx.Response(200, html=html))
+        found = collect_links("Lan Example", SITE, ["https://x.com/minhcast"])
+    assert [(x.handle, x.basis) for x in found] == [("minhcast", "search")]
+
+
+def test_a_link_page_given_as_the_website_is_read() -> None:
+    hub = "https://linktr.ee/lanexample"
+    html = '<title>Links</title><a href="https://www.threads.net/@lan.x">t</a>'
+    with respx.mock(assert_all_called=False) as router:
+        router.get(hub).mock(return_value=httpx.Response(200, html=html))
+        found = collect_links("Lan Example", hub, [])
+    assert [(x.platform, x.handle) for x in found] == [("threads", "lan.x")]
+
+
+def test_a_trailing_dot_does_not_reach_a_social_network() -> None:
+    with respx.mock(assert_all_called=False) as router:
+        opened = router.get(url__regex=r".*linkedin.*").mock(return_value=httpx.Response(200))
+        assert fetch_page("https://www.linkedin.com./in/lan-example") is None
+    assert not opened.called
+
+
+def test_icon_labels_are_not_part_of_the_page_title() -> None:
+    html = """<title>Lan Example</title><svg><title>Menu</title></svg><p>Hi</p>
+      <svg><title>X</title></svg>"""
+    with respx.mock(assert_all_called=False) as router:
+        router.get(SITE).mock(return_value=httpx.Response(200, html=html))
+        page = fetch_page(SITE)
+    assert page is not None and page.title == "Lan Example" and page.text == "Hi"
+
+
 def test_pages_on_this_machine_or_network_are_never_fetched() -> None:
     with respx.mock(assert_all_called=False) as router:
         route = router.route().mock(return_value=httpx.Response(200, html="<p>secret</p>"))
