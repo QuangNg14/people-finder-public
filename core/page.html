@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>People finder</title>
+<style>
+:root{color-scheme:light dark;--sea:#0a2540;--sky:#8fd3ff;--bg:light-dark(#fff,#0b1622);--ink:light-dark(#0e1c2b,#e9f1f8);
+--soft:light-dark(#53657a,#9db0c3);--line:light-dark(#d5dee8,#243648);--link:light-dark(#0a5a94,#8fd3ff);
+--yes:light-dark(#0b6b4b,#6fdcae);--ask:light-dark(#8a4b00,#ffc27a);--no:light-dark(#a3223f,#ff9db0)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere}
+header,main{padding:clamp(20px,3vw,40px) max(5vw,16px)}
+header>*,main>*{max-width:1000px;margin-inline:auto}
+header{background:var(--sea);color:#fff}
+h1{font-size:32px;line-height:1.1;font-weight:400;margin:0 auto 16px}
+h2{font-size:24px;line-height:1.2;font-weight:500;margin:0}
+h3{font-size:14px;font-weight:600;color:var(--soft);margin:16px 0 6px}
+p{margin:0}
+form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:stretch}
+textarea{font:inherit;color:#0e1c2b;background:#fff;border:0;border-radius:6px;padding:12px 14px;min-height:76px;resize:vertical}
+button{font:inherit;min-height:44px;padding:8px 16px;border-radius:6px;border:1px solid var(--line);background:none;color:inherit;cursor:pointer}
+button:disabled{opacity:.55;cursor:default}
+form button{background:var(--sky);color:#0a2540;border:0;font-weight:600;padding-inline:28px}
+:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+header .row{margin-top:12px}
+header .row button{border-color:#3a5674;font-size:14px;min-height:44px;padding:6px 12px;text-align:left}
+#status{margin-block:0 24px}#status.bad{color:var(--no)}
+#about{color:var(--soft);margin-bottom:16px;display:grid;gap:6px}
+#views{margin-bottom:16px}[aria-current=true]{border-color:var(--link);color:var(--link)}
+article{border-top:1px solid var(--line);padding-block:24px}
+.top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 24px}
+.soft{color:var(--soft)}.small{font-size:14px}
+a{color:var(--link)}
+ul{list-style:none;margin:0;padding:0}
+.traits{margin-top:12px;display:grid;gap:8px}
+.traits li{display:grid;grid-template-columns:110px minmax(0,1fr);gap:0 14px}
+.s-yes{color:var(--yes)}.s-ask{color:var(--ask)}.s-no{color:var(--no)}.s-none{color:var(--soft)}
+.links{display:flex;flex-wrap:wrap;gap:0 18px}.links a{display:inline-flex;align-items:center;min-height:36px}
+.acts{margin-top:16px}
+.items li{padding:6px 0;display:grid;grid-template-columns:92px minmax(0,1fr);gap:0 14px}
+@media(max-width:600px){form{grid-template-columns:minmax(0,1fr)}.traits li,.items li{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header>
+<h1>People finder</h1>
+<form id="ask">
+<textarea id="text" aria-label="Describe the people you are looking for" maxlength="2000" required placeholder="Describe the people you are looking for, in English or Vietnamese"></textarea>
+<button id="go">Search</button>
+</form>
+<div class="row" id="examples"></div>
+</header>
+<main>
+<p id="status" role="status" hidden></p>
+<div id="views" class="row" hidden></div>
+<div id="about"></div>
+<div id="people"></div>
+</main>
+<script>
+{
+const $ = id => document.getElementById(id);
+const EXAMPLES = [
+  'Founders of developer tool startups based in Vietnam',
+  'Vietnamese product managers in Singapore who speak at events',
+  'Người làm podcast tiếng Việt về nghề nghiệp trong ngành công nghệ',
+];
+const PLATFORM = {linkedin:'LinkedIn',facebook:'Facebook',instagram:'Instagram',threads:'Threads',x:'X',youtube:'YouTube',
+  tiktok:'TikTok',bluesky:'Bluesky',github:'GitHub',podcast:'Podcast',zalo:'Zalo'};
+const BASIS = [['own','Listed by them'],['site','On their site, may be a company account'],['search','Found by search, check it is them']];
+const KIND = [['podcast','Podcasts'],['video','Videos'],['talk','Talks'],['interview','Interviews'],['article','Articles'],
+  ['news','News'],['paper','Papers'],['code','Code']];
+const LOOKUP = [
+  ['LinkedIn', q => 'https://www.linkedin.com/search/results/people/?keywords=' + q],
+  ['Facebook', q => 'https://www.facebook.com/search/people/?q=' + q],
+  ['Instagram', q => 'https://www.google.com/search?q=site%3Ainstagram.com+' + q],
+  ['Threads', q => 'https://www.threads.com/search?q=' + q],
+  ['X', q => 'https://x.com/search?f=user&q=' + q],
+  ['YouTube', q => 'https://www.youtube.com/results?search_query=' + q],
+];
+let views = [], current = 0, busy = false;
+
+const el = (tag, props = {}, ...kids) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== ''));
+  return node;
+};
+// Every address comes from the open web: only plain web links become clickable.
+const link = (url, text) => /^https?:\/\//.test(url || '')
+  ? el('a', {href: url, target: '_blank', rel: 'noopener noreferrer'}, text) : el('span', {}, text);
+
+const verdict = t => {
+  const sure = t.check === 'checked' || t.check === 'record';
+  if (t.status === 'met') return sure ? ['s-yes', t.check === 'record' ? 'On record' : 'Quote found'] : ['s-ask', 'Open to check'];
+  if (t.status === 'partial') return ['s-ask', 'Partly'];
+  if (t.status === 'mismatch') return ['s-no', 'Elsewhere'];
+  return ['s-none', 'Not found'];
+};
+const traitRow = t => {
+  const [tone, word] = verdict(t);
+  return el('li', {}, el('span', {className: tone}, word), el('span', {}, t.label,
+    t.source_url ? el('span', {className: 'soft'}, ': ' + (t.evidence || 'no quote') + ' ', link(t.source_url, 'Open page')) : ''));
+};
+const accounts = links => {
+  const groups = BASIS.map(([key, label]) => [label, links.filter(l => l.basis === key)]).filter(([, l]) => l.length);
+  if (!groups.length) return [el('h3', {}, 'Accounts'), el('p', {className: 'soft'}, 'None found on public pages.')];
+  return groups.flatMap(([label, list]) => [el('h3', {}, label), el('div', {className: 'links'}, list.map(l =>
+    link(l.url, l.platform === 'zalo' ? 'Zalo, shown on their site' : PLATFORM[l.platform] + ' ' + l.handle)))]);
+};
+const contentBlock = r => {
+  const out = [el('div', {}, accounts(r.links)), ...r.notes.map(n => el('p', {className: 's-no'}, n))];
+  for (const [key, label] of KIND) {
+    const items = r.items.filter(i => i.kind === key);
+    if (!items.length) continue;
+    out.push(el('h3', {}, label), el('ul', {className: 'items'}, items.map(i => el('li', {},
+      el('span', {className: 'soft small'}, i.date || 'No date'),
+      el('span', {}, link(i.url, i.title), i.check === 'open' ? el('span', {className: 's-ask small'}, ' Check it is them') : '')))));
+  }
+  if (!r.items.length) out.push(el('p', {className: 'soft'}, 'No published content found.'));
+  return out;
+};
+const card = p => {
+  const counts = [p.confirmed + ' of ' + p.of + ' with a source', p.to_check ? p.to_check + ' to check' : ''].filter(Boolean).join(', ');
+  const box = el('div', {}, p.content ? contentBlock(p.content) : accounts(p.links));
+  const more = el('button', {type: 'button', hidden: !!p.content}, 'Show their content');
+  more.onclick = async () => {
+    more.disabled = true;
+    const r = await run('/api/profile', {person: p}, step => { more.textContent = step; });
+    more.disabled = false;
+    more.textContent = 'Show their content';
+    if (!r) return;
+    p.content = r;
+    more.hidden = true;
+    box.replaceChildren(...contentBlock(r));
+    keep();
+  };
+  const similar = el('button', {type: 'button', className: 'similar', disabled: busy}, 'Find similar people');
+  similar.onclick = () => find({description: views[current].description, like: [p.headline, p.location].filter(Boolean).join(', '),
+    exclude: [...new Set(views.flatMap(v => v.people.map(x => x.name)))]}, 'Similar to ' + p.name);
+  const query = encodeURIComponent(p.name);
+  return el('article', {},
+    el('div', {className: 'top'}, el('h2', {}, p.name), el('span', {className: 'soft'}, counts)),
+    el('p', {className: 'soft'}, [p.headline, p.location].filter(Boolean).join(' · ')),
+    p.note ? el('p', {className: 's-ask'}, p.note) : '',
+    p.website ? el('p', {}, link(p.website, p.website)) : '',
+    el('ul', {className: 'traits'}, [...p.traits, ...(p.registry_traits || [])].map(traitRow)),
+    box,
+    el('h3', {}, 'Search the name in your own accounts'),
+    el('div', {className: 'links'}, LOOKUP.map(([name, url]) => link(url(query), name))),
+    el('div', {className: 'row acts'}, more, similar));
+};
+const show = () => {
+  const v = views[current];
+  $('views').hidden = views.length < 2;
+  $('views').replaceChildren(...views.map((x, i) => {
+    const b = el('button', {type: 'button', onclick: () => { current = i; show(); }}, x.title);
+    b.setAttribute('aria-current', i === current);
+    return b;
+  }));
+  if (!v) return;
+  if (v.declined) {
+    $('about').replaceChildren(el('p', {}, 'Not searched: ' + v.declined));
+    $('people').replaceChildren();
+    return;
+  }
+  const left = v.not_confirmed ? ` ${v.not_confirmed} more left out: no page they cited names them.` : '';
+  const google = q => 'https://www.google.com/search?q=' + encodeURIComponent('site:linkedin.com/in ' + q);
+  $('about').replaceChildren(
+    el('p', {}, 'Looked for: ' + v.traits.join('; ')),
+    el('p', {}, `${v.people.length} ${v.people.length === 1 ? 'person' : 'people'}.${left} “Quote found” means the page has those words about them; read the quote to judge. This is never a complete list.`),
+    v.web_searches.length ? el('p', {}, 'Continue on LinkedIn through Google: ', v.web_searches.flatMap((q, i) => [i ? ' · ' : '', link(google(q), q)])) : '',
+    ...v.notes.map(n => el('p', {className: 's-no'}, n)));
+  $('people').replaceChildren(...v.people.map(card));
+};
+const keep = () => { try { sessionStorage.setItem('views', JSON.stringify(views)); } catch { /* full or blocked: results stay on screen */ } };
+const say = (text, bad) => { $('status').hidden = !text; $('status').textContent = text || ''; $('status').className = bad ? 'bad' : ''; };
+
+const run = async (path, body, step) => {
+  const began = Date.now();
+  try {
+    const sent = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const started = await sent.json();
+    if (!sent.ok) throw new Error(started.error);
+    for (;;) {
+      await new Promise(done => setTimeout(done, 1000));
+      const got = await fetch('/api/jobs/' + started.job);
+      const job = await got.json();
+      if (!got.ok) throw new Error('The server was restarted. Search again.');
+      if (job.state === 'done') { say(''); return job.result; }
+      if (job.state === 'failed') throw new Error(job.error);
+      step(`${job.step}, ${Math.round((Date.now() - began) / 1000)} s`);
+    }
+  } catch (e) {
+    say(e instanceof TypeError ? 'The server is not running. Start it again, then search.' : e.message, true);
+    return null;
+  }
+};
+const setBusy = on => { busy = on; $('go').disabled = on; for (const b of document.querySelectorAll('.similar')) b.disabled = on; };
+const find = async (body, title) => {
+  setBusy(true);
+  say('Starting');
+  scrollTo({top: 0});
+  const r = await run('/api/search', body, step => say(step));
+  setBusy(false);
+  if (!r) return;
+  if (!body.like) views = [];
+  views.push({...r, title});
+  current = views.length - 1;
+  keep();
+  show();
+};
+$('ask').onsubmit = e => {
+  e.preventDefault();
+  const description = $('text').value.trim();
+  if (description && !busy) find({description}, 'First search');
+};
+$('text').onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) $('ask').requestSubmit(); };
+$('examples').append(...EXAMPLES.map(x => el('button', {type: 'button', onclick: () => { $('text').value = x; $('text').focus(); }}, x)));
+try { views = JSON.parse(sessionStorage.getItem('views')) || []; } catch { views = []; }
+if (views.length) { $('text').value = views[0].description; show(); }
+}
+</script>
+</body>
+</html>

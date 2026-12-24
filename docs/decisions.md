@@ -344,3 +344,23 @@ engine); fetching content by name (a same-name stranger's papers would be attach
 
 Proposed but not decided: D23, an opt-in "ask my work" chat for claimed pages only
 (`research/08-alias-revival-2026-10.md`).
+
+---
+
+## D24. The local page uses Claude's web search, and never drives a signed-in social account
+
+**2026-12-24.** `serve` runs a page on localhost. The local `claude` command turns a description into
+traits and searches the open web with `WebSearch` and `WebFetch` only (no files, shell or connectors,
+and social networks blocked). The tool then drops any link that never appeared in Claude's results
+and re-reads every cited page before saying a quote was found. Social accounts come from the person's
+own site, link page, GitHub or ORCID record. For anything else the page links to a name search that
+the user opens in their own browser. Findings behind this: `research/09-sourcing-practice-2026-12.md`.
+
+**Because:** the owner depends on those accounts, and LinkedIn forbids software that
+scrapes or automates it, Meta's terms cover collection while signed in, and X bans scraping. A
+language model also invents plausible links: in the first trial it guessed one X address and
+misspelled one YouTube channel.
+
+**Rejected:** automating the owner's signed-in browser, or an MCP server that reuses a LinkedIn
+session (account loss); username hunters such as Sherlock and Maigret (the same username is often a
+different person, which D15 rules out); paid enrichment (leads with personal phones and emails).

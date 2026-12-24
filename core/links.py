@@ -1,0 +1,308 @@
+"""Social accounts a person publishes about themselves, read from pages they control.
+
+Social networks themselves are never fetched: their terms forbid it, and guessing that the same
+username is the same person is how wrong matches happen. An account is `own` when the person's own
+page or profile lists it, `site` when their site links it but it may belong to a company, and
+`search` when only a web search suggested it.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import logging
+import re
+import socket
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, replace
+from html.parser import HTMLParser
+from typing import Any, Literal
+from urllib.parse import parse_qs, urljoin, urlsplit
+
+import httpx
+
+from core.http import SourceError
+from core.models import SourceName
+from core.resolve import fold, name_in_text, names_match, personal_domain
+from core.sources import SOURCES
+from core.sources.github import GitHub
+
+log = logging.getLogger("people_finder.links")
+
+Basis = Literal["own", "site", "search"]
+BASIS_ORDER: dict[Basis, int] = {"own": 0, "site": 1, "search": 2}
+
+USER_AGENT = "Mozilla/5.0 (compatible; people-finder/0.1)"
+MAX_BYTES = 2_000_000
+MAX_REDIRECTS = 5
+PAGE_TIMEOUT = 10.0
+MIN_NAME_TOKENS = 2
+
+NO_FETCH = (
+    "linkedin.com", "facebook.com", "fb.com", "instagram.com", "threads.net", "threads.com",
+    "x.com", "twitter.com", "tiktok.com",
+)  # fmt: skip
+LINK_PAGES = ("linktr.ee", "beacons.ai", "bio.link", "about.me")
+
+_SLUG = r"([\w.%-]+)"
+_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
+    (host, platform, re.compile(pattern))
+    for host, platform, pattern in (
+        ("linkedin.com", "linkedin", rf"/in/{_SLUG}"),
+        ("facebook.com", "facebook", rf"/{_SLUG}"),
+        ("instagram.com", "instagram", rf"/{_SLUG}"),
+        ("threads.net", "threads", rf"/@{_SLUG}"),
+        ("threads.com", "threads", rf"/@{_SLUG}"),
+        ("twitter.com", "x", rf"/{_SLUG}"),
+        ("x.com", "x", rf"/{_SLUG}"),
+        ("youtube.com", "youtube", rf"/(?:@|channel/|c/|user/){_SLUG}"),
+        ("tiktok.com", "tiktok", rf"/@{_SLUG}"),
+        ("bsky.app", "bluesky", rf"/profile/{_SLUG}"),
+        ("github.com", "github", rf"/{_SLUG}"),
+        ("podcasts.apple.com", "podcast", r"/(?:[a-z]{2}/)?podcast/(?:[^/]+/)?(id\d+)"),
+        ("open.spotify.com", "podcast", r"/show/(\w+)"),
+    )
+)
+_NOT_ACCOUNTS = frozenset(
+    {
+        "about", "accounts", "business", "dialog", "events", "explore", "features", "gaming",
+        "groups", "hashtag", "help", "home", "i", "intent", "legal", "login", "marketplace",
+        "messages", "orgs", "p", "pages", "people", "photo", "plugins", "policies", "pricing",
+        "privacy", "reel", "reels", "search", "settings", "share", "sharer", "sharer.php",
+        "signup", "sponsors", "stories", "terms", "topics", "tr", "tv", "watch",
+    }
+)  # fmt: skip
+
+
+@dataclass(frozen=True, slots=True)
+class Link:
+    platform: str
+    url: str
+    handle: str
+    basis: Basis = "search"
+    found_on: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Page:
+    url: str
+    title: str
+    text: str
+    html: str
+
+
+def _host(url: str) -> str:
+    return (urlsplit(url).hostname or "").lower().removeprefix("www.")
+
+
+def on_host(url: str, hosts: Iterable[str]) -> bool:
+    host = _host(url)
+    return any(host == h or host.endswith("." + h) for h in hosts)
+
+
+def profile_link(url: str) -> Link | None:
+    """The account a URL points to, or None for posts, share buttons, and everything else."""
+    url = url.strip()
+    if not url.startswith(("https://", "http://")):
+        return None
+    parts = urlsplit(url)
+    path = parts.path.rstrip("/")
+    if on_host(url, ("facebook.com",)) and path == "/profile.php":
+        ids = parse_qs(parts.query).get("id")
+        if not ids:
+            return None
+        return Link("facebook", f"https://www.facebook.com/profile.php?id={ids[0]}", ids[0])
+    for host, platform, pattern in _PATTERNS:
+        if not on_host(url, (host,)):
+            continue
+        found = pattern.fullmatch(path)
+        if found is None or found[1].lower() in _NOT_ACCOUNTS:
+            return None
+        # Country hosts and tracking parameters are dropped so one account is one link.
+        site = host if platform in ("podcast", "bluesky", "github", "x") else f"www.{host}"
+        return Link(platform, f"https://{site}{path}", found[1])
+    return None
+
+
+class _Reader(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.links: list[tuple[str, bool]] = []
+        self.text: list[str] = []
+        self.title: list[str] = []
+        self._skip = 0
+        self._in_title = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        a = dict(attrs)
+        if tag in ("a", "link") and a.get("href"):
+            self.links.append((a["href"] or "", "me" in (a.get("rel") or "").lower().split()))
+        self._skip += tag in ("script", "style", "noscript")
+        self._in_title = tag == "title"
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("script", "style", "noscript"):
+            self._skip = max(0, self._skip - 1)
+        if tag == "title":
+            self._in_title = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self.title.append(data)
+        elif not self._skip:
+            self.text.append(data)
+
+
+def _read(html: str) -> _Reader:
+    reader = _Reader()
+    reader.feed(html)
+    return reader
+
+
+def _is_public(url: str) -> bool:
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return False
+    try:
+        found = socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    # Page addresses come from the open web, so they must not reach this machine or network.
+    return bool(found) and all(ipaddress.ip_address(f[4][0]).is_global for f in found)
+
+
+def fetch_page(url: str) -> Page | None:
+    """One public HTML page, or None when it is refused, unreadable, or not a web page."""
+    current = url if "://" in url else f"https://{url}"
+    try:
+        with httpx.Client(timeout=PAGE_TIMEOUT, headers={"User-Agent": USER_AGENT}) as client:
+            for _ in range(MAX_REDIRECTS):
+                if on_host(current, NO_FETCH) or not _is_public(current):
+                    return None
+                with client.stream("GET", current) as resp:
+                    if resp.is_redirect:
+                        current = urljoin(current, resp.headers.get("Location", ""))
+                        continue
+                    kind = resp.headers.get("Content-Type", "")
+                    if resp.status_code != 200 or "html" not in kind:
+                        return None
+                    body = b""
+                    for chunk in resp.iter_bytes():
+                        body += chunk
+                        if len(body) > MAX_BYTES:
+                            break
+                    html = body.decode(resp.encoding or "utf-8", errors="replace")
+                    reader = _read(html)
+                    title = " ".join("".join(reader.title).split())
+                    return Page(current, title, " ".join(" ".join(reader.text).split()), html)
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError, LookupError) as exc:
+        log.info("page not read: %s", type(exc).__name__)
+    return None
+
+
+def _looks_like(handle: str, name: str, known: Iterable[str]) -> bool:
+    flat = fold(handle).replace(" ", "")
+    if flat in {fold(k).replace(" ", "") for k in known}:
+        return True
+    tokens = [t for t in fold(name).split() if len(t) > 1]
+    # Surnames repeat (Nguyen, Smith), so one matching word is not enough.
+    return sum(t in flat for t in tokens) >= MIN_NAME_TOKENS
+
+
+def own_links(html: str, page_url: str, name: str, known: Iterable[str] = ()) -> list[Link]:
+    """Accounts linked from a page the person controls, without claiming a friend's account."""
+    known = tuple(known)
+    seen: dict[tuple[str, str], tuple[Link, bool]] = {}
+    zalo = False
+    for href, me in _read(html).links:
+        url = urljoin(page_url, href.strip())
+        if on_host(url, ("zalo.me",)):
+            zalo = zalo or not urlsplit(url).path.startswith("/g/")
+            continue
+        link = profile_link(url)
+        if link is None:
+            continue
+        key = (link.platform, link.handle.lower())
+        seen[key] = (link, me or (key in seen and seen[key][1]))
+    out: list[Link] = []
+    for link, me in seen.values():
+        alone = sum(other.platform == link.platform for other, _ in seen.values()) == 1
+        if me or _looks_like(link.handle, name, known):
+            out.append(replace(link, basis="own", found_on=page_url))
+        elif alone:
+            out.append(replace(link, basis="site", found_on=page_url))
+    if zalo:
+        # A personal Zalo link is a phone number, so point to the page that offers it instead.
+        out.append(Link("zalo", page_url, "", "own", page_url))
+    return out
+
+
+def _site_links(name: str, website: str, known: Iterable[str]) -> list[Link]:
+    page = fetch_page(website)
+    if page is None or not name_in_text(name, f"{page.title} {page.text}"):
+        return []
+    found = own_links(page.html, website, name, known)
+    hubs = [urljoin(website, href) for href, _ in _read(page.html).links]
+    hub = next((h for h in hubs if on_host(h, LINK_PAGES)), None)
+    linked = fetch_page(hub) if hub else None
+    if hub and linked:
+        # A link page the person's site points to lists only their own accounts.
+        found += [replace(x, basis="own") for x in own_links(linked.html, hub, name, known)]
+    return found
+
+
+def _github_accounts(login: str) -> tuple[dict[str, Any], list[str]]:
+    source = SOURCES[SourceName.GITHUB]
+    hit = source.fetch(login)
+    if hit is None or not isinstance(source, GitHub):
+        return {}, []
+    try:
+        return hit.payload, source.social_accounts(login)
+    except SourceError:
+        return hit.payload, []
+
+
+def collect_links(
+    name: str,
+    website: str | None,
+    profiles: Iterable[str],
+    listed: Mapping[str, str] | None = None,
+) -> list[Link]:
+    """Every account found for one person, each with how it was found, strongest first.
+
+    `profiles` came from a search. `listed` maps links the person entered in their own public
+    record to that record.
+    """
+    found = [link for url in profiles if (link := profile_link(url))]
+    found += [
+        replace(link, basis="own", found_on=record)
+        for url, record in (listed or {}).items()
+        if (link := profile_link(url))
+    ]
+    known = [x.handle for x in found]
+    if website and not on_host(website, NO_FETCH):
+        found += _site_links(name, website, known)
+    github = next((x for x in sorted(found, key=_strength) if x.platform == "github"), None)
+    if github:
+        payload, accounts = _github_accounts(github.handle)
+        if names_match(str(payload.get("name") or ""), name) or github.basis == "own":
+            domain = personal_domain(website)
+            agrees = domain is not None and domain == personal_domain(payload.get("blog"))
+            basis: Basis = "own" if github.basis == "own" or agrees else "search"
+            found.append(replace(github, basis=basis, found_on=github.found_on or website))
+            x_handle = payload.get("twitter_username")
+            urls = [*accounts, *([f"https://x.com/{x_handle}"] if x_handle else [])]
+            found += [
+                replace(link, basis=basis, found_on=github.url)
+                for url in urls
+                if (link := profile_link(url))
+            ]
+    best: dict[tuple[str, str], Link] = {}
+    for link in sorted(found, key=_strength):
+        best.setdefault((link.platform, link.handle.lower()), link)
+    # Once they list an account themselves, a different one from a search is probably not theirs.
+    listed_on = {x.platform for x in best.values() if x.basis != "search"}
+    return [x for x in best.values() if x.basis != "search" or x.platform not in listed_on]
+
+
+def _strength(link: Link) -> int:
+    return BASIS_ORDER[link.basis]

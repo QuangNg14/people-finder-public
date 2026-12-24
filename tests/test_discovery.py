@@ -49,3 +49,42 @@ def test_discovery_with_no_keys_and_no_results() -> None:
         r = discover("nobody in particular")
     assert r.entities == []
     assert S.EXA in r.unavailable and r.source_status["exa"].startswith("missing_key")
+
+
+def _dev(login: str, location: str | None) -> dict[str, Any]:
+    return {
+        "login": login,
+        "html_url": f"https://github.com/{login}",
+        "name": f"Test {login.title()}",
+        "location": location,
+        "type": "User",
+    }
+
+
+def test_a_requested_location_also_applies_to_people_found_through_their_repos() -> None:
+    places = {"alpha": "Hanoi, Vietnam", "bravo": "Gdansk, Poland", "carol": None, "delta": "Hanoi"}
+    repos = [
+        {
+            "full_name": f"{login}/tool",
+            "html_url": f"https://github.com/{login}/tool",
+            "owner": {"login": login, "type": "User"},
+        }
+        for login in places
+    ]
+
+    def user(request: httpx.Request) -> httpx.Response:
+        login = request.url.path.rsplit("/", 1)[-1]
+        return httpx.Response(200, json=_dev(login, places[login]))
+
+    with respx.mock(assert_all_called=False) as router:
+        router.get("https://api.github.com/search/users").mock(
+            return_value=httpx.Response(200, json={"items": []})
+        )
+        router.get("https://api.github.com/search/repositories").mock(
+            return_value=httpx.Response(200, json={"items": repos})
+        )
+        router.get(url__regex=r"https://api\.github\.com/users/[^/]+$").mock(side_effect=user)
+        r = discover("developer tools", location="Vietnam", sources=(S.GITHUB,))
+        everywhere = discover("developer tools", sources=(S.GITHUB,))
+    assert {e.handles["github"] for e in r.entities} == {"alpha", "delta"}
+    assert len(everywhere.entities) == 4

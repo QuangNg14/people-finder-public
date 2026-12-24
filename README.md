@@ -32,6 +32,7 @@ not part of this public repository.
 | Criteria search (`people`, `find_people`) | done; live-verified keyless on ORCID and OpenAlex (2026-12-22), Exa path offline-tested only |
 | `instrument/` layer (phase 9): LinkedIn, Instagram, X, Reddit, transcripts | done, dev/test only; transcripts live-verified, others offline-tested |
 | Consented-directory schemas (phase 10) | done |
+| Local page (`serve`): describe people, get cards, content, similar people | prototype; needs the `claude` command, see D24 |
 | Follow, "what's new since" (phase 11, Alias revival) | done; OpenAlex/GitHub/GDELT live-verified keyless |
 | Footprint page, Alias-style Markdown (phase 12) | done; live-verified on GitHub + OpenAlex |
 | Claimed pages, opt-in "ask my work" (phases 13-14) | proposals, see `docs/research/08-alias-revival-2026-10.md` |
@@ -41,6 +42,7 @@ not part of this public repository.
 ```bash
 uv sync
 cp .env.example .env            # fill in the keys you have; every source degrades without one
+uv run python -m core serve     # the local page: http://localhost:8765
 uv run python -m core sources   # which sources are available right now
 uv run python -m core dossier "Geoffrey Hinton" --org "University of Toronto"
 uv run python -m core discover "developer tooling founders" --location Vietnam
@@ -56,6 +58,19 @@ uv run python -m core whats-new --since 2026-09-01 --watchlist watchlist.toml
 `dossier`, `discover`, `handle`, `whats-new` and `sources` print JSON; `page` prints Markdown. Each
 claim carries `source_url`; `footer` names every source that was unavailable or empty, and
 `other_people_with_this_name` lists same-name people that were deliberately not merged.
+
+`serve` opens a page for this computer only. Describe people in English or Vietnamese and each match
+becomes a card: the quote and link behind every trait, their public accounts, their talks, podcasts,
+videos, articles, papers and code on request, and a search for similar people. It needs the `claude`
+command, signed in; searches use that plan and take one to three minutes. Results stay in the browser
+tab and are never saved.
+
+- "Quote found" means this tool read the page and found those words about that person. Whether the
+  words prove the trait is for you to judge, so both are shown.
+- Accounts are grouped by how they were found: listed by the person, linked on their site, or found
+  by a search. Only the first group is certain.
+- LinkedIn, Facebook, Instagram, Threads, X and TikTok are never opened or automated (D24). Each card
+  links to a search for the name that you run in your own signed-in browser.
 
 `people` judges each person trait by trait (`met`, `partial`, `mismatch`, `unknown`), links the page
 behind every verdict, and reports in `coverage` how many records exist, how many were read, and how

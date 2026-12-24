@@ -19,6 +19,7 @@ design choice looks wrong.
 | 11 | [`research/06-prior-art-job-crawler.md`](/docs/research/06-prior-art-job-crawler.md) | Before building the source registry, the dedupe layer, or the Docker image. |
 | 12 | [`research/07-api-recipes.md`](/docs/research/07-api-recipes.md) | When implementing the podcast sources. Two working recipes live here and nowhere else. |
 | 13 | [`research/08-alias-revival-2026-10.md`](research/08-alias-revival-2026-10.md) | When deciding whether and how to continue the Alias concept: Follow, footprint pages, claimed pages, and what must not come back. |
+| 14 | [`research/09-sourcing-practice-2026-12.md`](research/09-sourcing-practice-2026-12.md) | When asking what sourcers and popular GitHub projects do now, and why the page does not automate signed-in accounts. |
 
 ## The compressed version
 

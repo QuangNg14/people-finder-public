@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from core.engine import run_sources, split
 from core.models import Entity, SourceName, SourceQuery, utcnow
+from core.people import Criteria, judge
 from core.resolve import pipeline
 from core.sources.base import BaseSource
 
@@ -40,6 +41,10 @@ def discover(
     outcomes = run_sources(sources, q, registry)
     contributing, unavailable, status = split(outcomes)
     entities = [e for e in pipeline([h for o in outcomes for h in o.hits], q) if e.hits]
+    if location:
+        # Sources match the place loosely or not at all, so keep only people who list it.
+        place = Criteria(locations=(location,))
+        entities = [e for e in entities if judge(e, place).met]
     # Evidence strength: entity score plus corroborating content, capped so volume can't dominate.
     ranked = sorted(
         entities,
