@@ -367,7 +367,7 @@ scrapes or automates it, Meta's terms cover collection while signed in, and X ba
 language model also invents plausible links: in the first trial it guessed one X address and
 misspelled one YouTube channel.
 
-D26 later lets a Claude chat read Google's results in the owner's own Chrome. This page and the MCP server
+D26 later lets a Claude chat use the owner's own Chrome when they say so. This page and the MCP server
 still never do.
 
 **Rejected:** automating the owner's signed-in browser from code, or an MCP server that reuses a LinkedIn
@@ -399,39 +399,41 @@ dropped, and tests showed it redoing the search and trying to open LinkedIn).
 
 ---
 
-## D26. A Claude chat may read Google in the owner's own Chrome, and three sources need no key
+## D26. A Claude chat may use the owner's Chrome when they say so, and three sources need no key
 
 **2026-12-24.** The owner asked for their signed-in Chrome to be used, and for their accounts never to be
-flagged as a bot. After a search, the `people-finder` skill has Claude open one Google results page per
-person in the owner's Chrome with the Claude in Chrome extension. That page covers LinkedIn, Facebook,
-Instagram, Threads and X at once, so the networks themselves stay closed. It is done for the first three
-people of a list, or the one person asked about. An account counts as matched only when the employer, their
-site, or both role and city match.
+flagged as a bot. Those two pull apart, so the skill does it in steps. First Claude matches accounts with its
+own web search, which uses none of the owner's accounts, for the first three people of a list or the one
+person asked about. An account counts as matched only when the employer, their site, or both role and city
+match.
 
-A name search on Facebook, Threads or X itself needs the owner's yes for one named person, one slow page
-per site, three people per chat. LinkedIn is never opened, also when asked. Claude reads and never clicks,
-types, connects or messages, and stops using Chrome once any page shows a security check. The MCP server
-and the local page still never touch a signed-in account, so all of this lives in the skill's text and none
-of it in `core/`.
+The owner's Chrome is opened only when they ask or agree, for people they name, three per chat: one Google
+results page, which covers every network, then a name search on Facebook, Threads or X for an account still
+missing. LinkedIn is never opened, also when asked. Claude reads and never clicks, types, connects or
+messages, and stops using Chrome once a page shows a security check. The MCP server and the local page still
+never touch a signed-in account, so all of this lives in the skill's text and none of it in `core/`.
 
 Zalo is no longer an account source: no live search ever found one, and a personal Zalo link is a phone
 number.
 
-Exa is asked through its free endpoint, which needs no key but refuses when busy; it is asked once, and a
-refusal is named in the notes. One query describes the pages wanted and one the profiles, and the second
-leaves out nationality, community, and the headline of a person to find similar ones to. The free
+Exa is asked through its free endpoint, which needs no key but refuses at random; it is asked twice at most,
+and a refusal is named in the notes. One query describes the pages wanted and one the profiles, and the
+second leaves out nationality, community, and the headline of a person to find similar ones to. The free
 endpoint's answers are not cached, since they hold profile text. A YouTube channel's newest videos come from
 its public feed. The web search also covers YouTube and the podcast directories.
 
 **Because:** LinkedIn bans AI agents and extensions that read or automate the site
-([help page](https://www.linkedin.com/help/linkedin/answer/a1341387)), and going slowly does not make it
-allowed. Trying it on the sites themselves worked, but each search opened up to 18 pages in the owner's
-accounts. One Google page showed the right LinkedIn, Facebook, Instagram and X of a public figure, with
-role and followers. The sites' own results also held up to ten copies of a known person, which is why a
-name alone never counts.
+([help page](https://www.linkedin.com/help/linkedin/answer/a1341387)). Google's terms ban automated access
+where its robots.txt disallows it, which includes its results pages, and allow action on the account
+([terms](https://policies.google.com/terms)). Going slowly does not make either allowed. A first version
+opened the sites themselves by default, up to 18 pages per search, which worked and was too much. The sites'
+own results also held up to ten copies of a known person, which is why a name alone never counts.
 
-**Risk that remains:** Google can show its own robot check, and a page opened on Facebook, Threads or X is
-still automated use of a signed-in account.
+**Cost:** Claude's own search finds the accounts of well-known people and misses many others, which the
+Google page shows. Those stay a link or an offer.
 
-**Rejected:** delays or tricks that make automated reading look human, opening profiles one by one, and
-running this from the headless search (no one watching, and web text could steer a signed-in browser).
+**Risk that remains:** a page opened in the owner's Chrome is still automated use of their account, so the
+offer says that before they agree.
+
+**Rejected:** tricks that make automated reading look human, opening profiles one by one, and running this
+from the headless search (no one watching, and web text could steer a signed-in browser).

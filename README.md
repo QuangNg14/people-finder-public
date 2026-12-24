@@ -109,11 +109,10 @@ Nothing polls: schedule `whats-new` yourself if you want a digest.
 Vietnamese, and keep going: "show me what the first one published", "find more people like her",
 "which of them have LinkedIn?". It uses two tools of the MCP server below: `search_people` runs two web
 searches at once, joins them, checks every quote and collects accounts; `person_content` gathers one
-person's content. When the [Claude in Chrome](https://claude.com/chrome) extension is connected, Claude
-also reads one Google results page per person in your own Chrome, to tell which LinkedIn, Facebook,
-Instagram, Threads and X account is theirs. It never opens LinkedIn, and opens a name search on Facebook,
-Threads or X only after you say yes for one person, because those sites restrict accounts that are
-automated (D26). Copy the folder to `~/.claude/skills/` to use it outside this repository. People
+person's content. Claude then matches their accounts with its own web search. When that is not enough and
+the [Claude in Chrome](https://claude.com/chrome) extension is connected, it offers to look in your own
+signed-in Chrome: Google, Facebook, Threads or X, only for people you name, and never LinkedIn. It only
+reads, but those sites do not allow automated use and could restrict your account (D26). Copy the folder to `~/.claude/skills/` to use it outside this repository. People
 found are remembered only while the session runs. It works where the server runs, so on this computer
 or through a remote session to it, not in a cloud session.
 
