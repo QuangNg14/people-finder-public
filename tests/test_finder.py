@@ -366,6 +366,132 @@ def test_one_failed_search_is_said_and_the_other_is_kept(world: dict[str, Any]) 
     assert len(r["notes"]) == 1 and "may be missing" in r["notes"][0] and "420" in r["notes"][0]
 
 
+@pytest.mark.parametrize("error", [KeyError("people"), OSError("no more processes")])
+def test_an_unexpected_failure_in_one_search_keeps_the_other(
+    world: dict[str, Any], error: Exception
+) -> None:
+    world["people"] = [_candidate("Lan Example", "co-founder of Example Tools")]
+    world["more"] = error
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
+    r = finder.search("x")
+    assert [p["name"] for p in r["people"]] == ["Lan Example"]
+    assert "may be missing" in r["notes"][0] and type(error).__name__ in r["notes"][0]
+
+
+def test_a_registry_failure_keeps_the_web_results(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: Any, **__: Any) -> PeopleResult:
+        raise KeyError("affiliation")
+
+    monkeypatch.setattr(finder, "find_people", broken)
+    world["parsed"] |= {"employers": ["Example Tools"]}
+    world["people"] = [_candidate("Lan Example", "co-founder of Example Tools")]
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
+    r = finder.search("x")
+    assert [p["name"] for p in r["people"]] == ["Lan Example"]
+    assert any("registries" in n for n in r["notes"])
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("Nguyễn Văn Hùng", "Nguyễn Văn Hưng"),
+        ("Nguyễn Anh", "Nguyễn Tuấn Anh"),
+    ],
+)
+def test_similar_names_on_one_page_stay_two_people(
+    world: dict[str, Any], first: str, second: str
+) -> None:
+    world["people"] = [_candidate(first, "co-founder of Example Tools")]
+    world["more"] = [_candidate(second, "co-founder of Example Tools")]
+    world["pages"][TEAM] = _team(
+        f"{first} is co-founder of Example Tools. {second} is co-founder of Example Tools."
+    )
+    assert {p["name"] for p in finder.search("x")["people"]} == {first, second}
+
+
+def test_one_name_written_with_and_without_accents_is_one_person(world: dict[str, Any]) -> None:
+    world["people"] = [_candidate("Nguyen Van Hung", "co-founder of Example Tools")]
+    world["more"] = [_candidate("Nguyễn Văn Hùng", "co-founder of Example Tools")]
+    world["pages"][TEAM] = _team("Nguyễn Văn Hùng is co-founder of Example Tools.")
+    assert len(finder.search("x")["people"]) == 1
+
+
+@pytest.mark.parametrize("over", [{"organization": "Sample Hospital"}, {"organization": ""}])
+@pytest.mark.parametrize("swapped", [False, True])
+def test_two_namesakes_on_one_page_never_swap_evidence(
+    world: dict[str, Any], over: dict[str, Any], swapped: bool
+) -> None:
+    pair = [
+        _candidate("Minh Sample", "co-founder of Example Tools"),
+        _candidate("Minh Sample", "a nurse at Sample Hospital", organization="Sample Hospital"),
+    ]
+    again = [_candidate("Minh Sample", "a nurse at Sample Hospital", **over)]
+    world |= {"people": again, "more": pair} if swapped else {"people": pair, "more": again}
+    world["pages"][TEAM] = _team(
+        "Minh Sample is co-founder of Example Tools. Minh Sample is a nurse at Sample Hospital."
+    )
+    founders = [
+        p for p in finder.search("x")["people"]
+        if "founder" in p["traits"][0]["evidence"] and p["organization"] == "Example Tools"
+    ]  # fmt: skip
+    # An unclear case may show the nurse twice, but the founder is always there and only once.
+    assert len(founders) == 1
+
+
+def test_different_accounts_on_any_network_keep_people_apart(world: dict[str, Any]) -> None:
+    quote = "co-founder of Example Tools"
+    facebook = "https://www.facebook.com/"
+    world["people"] = [_candidate("Lan Example", quote, profiles=[facebook + "lan.one"])]
+    world["more"] = [_candidate("Lan Example", quote, profiles=[facebook + "lan.two"])]
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
+    assert len(finder.search("x")["people"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("first", "second"), [("L. Example", "Lan Example"), ("Nguyen Lan", "Nguyen Thi Lan")]
+)
+def test_joining_two_spellings_keeps_what_each_page_confirms(
+    world: dict[str, Any], first: str, second: str
+) -> None:
+    talk, lan = "https://events.example.net/talk", ["https://www.linkedin.com/in/lan-example"]
+    world["people"] = [_candidate(first, "a page that is gone", profiles=lan)]
+    world["more"] = [
+        _candidate(second, "co-founder of Example Tools", "lives in Hanoi", url=talk, profiles=lan)
+    ]
+    text = f"{second} is co-founder of Example Tools. {second} lives in Hanoi. {FILLER}"
+    world["pages"][talk] = Page(talk, "Talk", text, "")
+    (p,) = finder.search("x")["people"]
+    assert (p["name"], p["confirmed"]) == (second, 2)
+
+
+@pytest.mark.parametrize("swapped", [False, True])
+def test_pages_that_disagree_are_both_mentioned(world: dict[str, Any], swapped: bool) -> None:
+    talk, lan = "https://events.example.net/talk", ["https://www.linkedin.com/in/lan-example"]
+    no = _candidate("Lan Example", "based in Singapore since 2019", profiles=lan)
+    no["traits"][0] |= {"trait": 2, "status": "mismatch"}
+    yes = _candidate("Lan Example", "based in Hanoi since 2026", url=talk, profiles=lan)
+    yes["traits"][0]["trait"] = 2
+    world |= {"people": [yes], "more": [no]} if swapped else {"people": [no], "more": [yes]}
+    world["pages"][TEAM] = _team("Lan Example is based in Singapore since 2019.")
+    text = f"Lan Example is based in Hanoi since 2026. {FILLER}"
+    world["pages"][talk] = Page(talk, "Talk", text, "")
+    (p,) = finder.search("x")["people"]
+    shown, other = ("Hanoi", "Singapore") if swapped else ("Singapore", "Hanoi")
+    assert shown in p["traits"][1]["evidence"]
+    assert "disagree" in p["note"] and other in p["note"]
+
+
+def test_people_beyond_the_limit_are_counted(world: dict[str, Any]) -> None:
+    names = [f"Lan Example{chr(97 + i) * 3}" for i in range(17)]
+    world["people"] = [_candidate(n, "co-founder of Example Tools") for n in names]
+    world["pages"][TEAM] = _team(" ".join(f"{n} is co-founder of Example Tools." for n in names))
+    r = finder.search("x")
+    assert len(r["people"]) == finder.MAX_PEOPLE
+    assert any(n.startswith("2 more people") for n in r["notes"])
+
+
 def test_accounts_on_a_cited_profile_page_are_collected(world: dict[str, Any]) -> None:
     url = "https://mentors.example.net/lan-example"
     html = '<a href="https://www.linkedin.com/in/lx-99">In</a><a href="https://x.com/mentors">X</a>'

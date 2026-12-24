@@ -6,7 +6,6 @@ repeating what is known. Nothing is saved, and closing the session forgets them.
 
 from __future__ import annotations
 
-import re
 import threading
 import uuid
 from collections import OrderedDict
@@ -14,7 +13,8 @@ from collections.abc import Sequence
 from typing import Any
 from urllib.parse import quote
 
-from core.finder import profile, search
+from core.finder import profile, refusal, search
+from core.links import profile_link
 
 MAX_DESCRIPTION = 2000
 MAX_REMEMBERED = 300
@@ -40,7 +40,6 @@ OWN_SEARCHES = {
     "youtube": "https://www.youtube.com/results?search_query=",
 }
 
-_ID = re.compile(r"p-[0-9a-f]{10}")
 _people: OrderedDict[str, dict[str, Any]] = OrderedDict()
 _lock = threading.Lock()
 
@@ -57,12 +56,16 @@ def _remember(person: dict[str, Any]) -> str:
 
 def _recall(key: str) -> dict[str, Any] | None:
     """The person behind an id, or None when this is not an id."""
-    if not _ID.fullmatch(key):
+    key = key.strip().lower()
+    if not key.startswith("p-"):
         return None
     with _lock:
         person = _people.get(key)
     if person is None:
-        raise ValueError("That id is from an earlier session. Search again, or give their name.")
+        raise ValueError(
+            "Nobody has that id now, maybe because it is from an earlier session. "
+            "Search again, or give their name."
+        )
     return person
 
 
@@ -90,11 +93,12 @@ def _trait(t: dict[str, Any]) -> dict[str, Any]:
 
 def _card(p: dict[str, Any]) -> dict[str, Any]:
     shown = {key: p[key] for key in ("name", "headline", "location", "note", "website") if p[key]}
+    records = [t for t in p.get("registry_traits") or [] if t["status"] != "unknown"]
     return {
         "id": _remember(p),
         **shown,
         "match": f"{p['confirmed']} of {p['of']} confirmed, {p['to_check']} to check",
-        "traits": [_trait(t) for t in p["traits"]],
+        "traits": [_trait(t) for t in (*p["traits"], *records)],
         "accounts": _accounts(p["links"]),
     }
 
@@ -104,7 +108,7 @@ def search_people(
 ) -> dict[str, Any]:
     if not 0 < len(description.strip()) <= MAX_DESCRIPTION:
         raise ValueError(f"Describe who to look for, in up to {MAX_DESCRIPTION} characters.")
-    names = list(exclude)
+    names = [known["name"] if (known := _recall(x)) else x for x in exclude]
     if like and (person := _recall(like)):
         like = ", ".join(filter(None, (person["headline"], person["location"])))
         names.append(person["name"])
@@ -119,11 +123,28 @@ def search_people(
 
 
 def person_content(person: str, headline: str = "", website: str = "") -> dict[str, Any]:
-    known = _recall(person) or {"name": person, "headline": headline, "website": website}
-    found = profile(known)
+    known = _recall(person)
+    about = dict(known or {"name": person.strip(), "headline": "", "website": ""})
+    if not about["name"]:
+        raise ValueError("Give the id of someone found, or a name.")
+    # What the user says about someone already found wins over what the search saw.
+    about["headline"] = headline.strip() or about["headline"]
+    site = website.strip()
+    if site and "://" not in site:
+        site = f"https://{site}"
+    if profile_link(site):
+        about["profiles"] = [*(about.get("profiles") or []), site]
+    else:
+        about["website"] = site or about["website"]
+    request = f"What {about['name']} has published, and their public accounts. {about['headline']}"
+    declined = "" if known else refusal(request)
+    if declined:
+        return {"name": about["name"], "declined": declined, "accounts": [], "content": []}
+    found = profile(about)
     name = str(found["name"])
     return {
         "name": name,
+        "declined": "",
         "website": found["website"],
         "accounts": _accounts(found["links"]),
         "content": [

@@ -381,8 +381,10 @@ people and answer follow-ups. The page stays as another view of the same code.
 
 Every question runs two web searches at once, one leaning on events and communities, one on work and
 personal pages. Two entries become one person only when the name and a site, account or cited page
-agree, and never when their sites or LinkedIn profiles differ. Accounts are also read from a cited
-page about the person and from data a page keeps in its scripts.
+agree, and never when their sites or LinkedIn profiles differ. When they share only a cited page, the
+full names must be the same, accents included, no account or employer may differ, and no second
+person may fit; otherwise both are shown. Accounts are also read from a cited page about the person
+and from data a page keeps in its scripts, and those are never labelled as the person's own.
 
 **Because:** three identical single searches found 11 different people and only one of them each time.
 A chat already has follow-ups, needs no server to start, and is reachable from a phone through a

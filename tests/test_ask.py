@@ -143,3 +143,17 @@ def test_a_page_claude_opened_counts_as_seen_unless_it_failed(
         events = _tool("WebFetch", "text", failed, url=item["url"])
         _fake(monkeypatch, _stream(*events, structured_output=answer))
         assert web_content("Lan Example", "", "")["items"] == kept
+
+
+def test_an_answer_in_prose_never_reaches_the_notes(monkeypatch: pytest.MonkeyPatch) -> None:
+    prose = "Lan Example lives at 12 Sample Street, call 0900 000 000."
+    _fake(monkeypatch, _stream(structured_output=None, subtype="success", result=prose))
+    with pytest.raises(ClaudeError) as caught:
+        run_claude("p", {}, model="sonnet")
+    assert "Sample" not in str(caught.value) and "0900" not in str(caught.value)
+
+
+def test_a_failure_the_command_reports_is_passed_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake(monkeypatch, _stream(is_error=True, result="Not signed in. Please run /login"))
+    with pytest.raises(ClaudeError, match="Please run /login"):
+        run_claude("p", {}, model="sonnet")

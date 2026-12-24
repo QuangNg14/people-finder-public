@@ -202,9 +202,12 @@ def run_claude(
     if answer is None:
         raise ClaudeError(f"Claude stopped with exit code {done.returncode}.")
     result = answer.get("structured_output")
-    if answer.get("is_error") or not isinstance(result, dict):
+    if answer.get("is_error"):
         reason = str(answer.get("result") or answer.get("subtype") or "no answer")
         raise ClaudeError(f"Claude could not finish: {reason[:300]}")
+    if not isinstance(result, dict):
+        # Prose here can hold a phone number or an address, so it is never passed on.
+        raise ClaudeError("Claude could not finish: it gave no usable answer.")
     return result, _seen(events)
 
 

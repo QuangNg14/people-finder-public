@@ -422,3 +422,57 @@ def test_accounts_from_a_cited_page_say_where_they_were_found() -> None:
     url, page = "https://www.linkedin.com/in/lx-99", "https://mentors.example.net/lan-example"
     (link,) = collect_links("Lan Example", None, [url], linked={url: page})
     assert (link.basis, link.found_on) == ("site", page)
+
+
+HUB = "https://linktr.ee/lanexample"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        '<script>window.c={"brand":{"x":"https:\\/\\/x.com\\/linkservice"}}</script>',
+        "<style>/* Theme by https://x.com/themeperson */</style>",
+        '<script>js.src = "https://platform.twitter.com/widgets.js";</script>',
+    ],
+)
+def test_a_link_page_vouches_only_for_links_it_shows(
+    monkeypatch: pytest.MonkeyPatch, extra: str
+) -> None:
+    pages = {
+        SITE: read_page(SITE, f'<title>Lan Example</title><a href="{HUB}">links</a>'),
+        HUB: read_page(HUB, f"<title>Lan Example | Links</title>{extra}"),
+    }
+    monkeypatch.setattr("core.links.fetch_page", pages.get)
+    found = collect_links("Lan Example", SITE, ["https://x.com/lx_hanoi"])
+    assert [(x.handle, x.basis) for x in found] == [("lx_hanoi", "search")]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "<style>/* Theme by https://x.com/themeperson */</style>",
+        '<script>js.src = "https://platform.twitter.com/widgets.js";</script>',
+        '<script>s.src="https://www.instagram.com/embed.js"</script>',
+        '<script>fetch("https://graph.facebook.com/v19.0")</script>',
+        '<script>fetch("https://api.github.com/users")</script>',
+    ],
+)
+def test_code_and_credits_are_not_accounts(extra: str) -> None:
+    assert own_links(extra, SITE, "Lan Example") == []
+    page_data = '<script>var a="https://x.com/lx_hanoi"</script>'
+    assert [x.handle for x in own_links(page_data + extra, SITE, "Lan Example")] == ["lx_hanoi"]
+
+
+def test_an_account_only_in_page_data_is_never_called_their_own() -> None:
+    html = '<script>{"comments":[{"by":"https://www.facebook.com/lan.example.77"}]}</script>'
+    (link,) = own_links(html, SITE, "Lan Example")
+    assert link.basis == "site"
+
+
+def test_a_hosts_profile_does_not_stand_beside_the_guests_own() -> None:
+    show, host = "https://show.example/ep/9", "https://www.linkedin.com/in/host-minh-sample"
+    guest = "https://www.linkedin.com/in/lx-real"
+    found = collect_links("Lan Example", None, [guest], linked={host: show})
+    assert [x.handle for x in found] == ["lx-real"]
+    (only,) = collect_links("Lan Example", None, [], linked={host: show})
+    assert only.basis == "site"

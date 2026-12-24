@@ -16,7 +16,15 @@ from typing import Any
 from core.ask import ClaudeError, parse_description, web_content, web_people
 from core.content import ContentRequest, fetch_content
 from core.engine import run_sources
-from core.evidence import HOSTED_SITES, Page, check_evidence, is_about, same_person, scrub
+from core.evidence import (
+    HOSTED_SITES,
+    Page,
+    check_evidence,
+    is_about,
+    names_agree,
+    same_person,
+    scrub,
+)
 from core.links import (
     collect_links,
     fetch_page,
@@ -27,7 +35,7 @@ from core.links import (
 )
 from core.models import Hit, SourceName, SourceQuery
 from core.people import Criteria, PeopleResult, Person, find_people, web_queries
-from core.resolve import fold, name_in_text, names_match, personal_domain
+from core.resolve import fold, name_in_text, names_match, org_named, personal_domain
 from core.sources import SOURCES
 
 log = logging.getLogger("people_finder.finder")
@@ -149,17 +157,34 @@ def _keys(urls: Iterable[str]) -> set[str]:
     return {key for u in urls if u and (key := page_key(u))}
 
 
+def _known_by(raw: dict[str, Any]) -> dict[str, set[str]]:
+    """What tells two people with one name apart: their site, and their handle on each network."""
+    out = {"site": _keys([raw["website"]])}
+    for link in filter(None, map(profile_link, raw["profiles"])):
+        if link.platform != "podcast":  # one person can host several shows
+            out.setdefault(link.platform, set()).add(link.handle.lower())
+    return out
+
+
 def _same_candidate(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    """One person in both lists: the name agrees, and so does a site, an account, or a page."""
-    if not names_match(a["name"], b["name"]):
+    """One person in both lists. The less they share, the more the rest has to agree."""
+    if not (names_match(a["name"], b["name"]) and names_agree(a["name"], b["name"])):
         return False
-    sites, cited = [], []
-    for raw in (a, b):
-        linkedin = {k for k in _keys(raw["profiles"]) if k.startswith("linkedin:")}
-        sites.append((_keys([raw["website"]]), linkedin))
-        cited.append(_keys([raw["website"], *raw["profiles"], *_cited(raw)]))
-    differ = any(x and y and not x & y for x, y in zip(*sites, strict=True))
-    return not differ and bool(cited[0] & cited[1])
+    one, two = _known_by(a), _known_by(b)
+    both = [k for k in one.keys() & two.keys() if one[k] and two[k]]
+    shared = {k for k in both if one[k] & two[k]}
+    differ = set(both) - shared
+    if shared - {"site"}:
+        return not differ & {"site", "linkedin"}
+    if fold(a["name"]) != fold(b["name"]):
+        return False
+    if shared:
+        return "linkedin" not in differ
+    # Many people stand on one speakers page, two of them maybe with one name.
+    pages = [_keys([r["website"], *r["profiles"], *_cited(r)]) for r in (a, b)]
+    orgs = a["organization"], b["organization"]
+    other_org = all(orgs) and not (org_named(*orgs) or org_named(*reversed(orgs)))
+    return bool(pages[0] & pages[1]) and not differ and not other_org
 
 
 def _cited(raw: dict[str, Any]) -> list[str]:
@@ -167,17 +192,24 @@ def _cited(raw: dict[str, Any]) -> list[str]:
 
 
 def _join(lists: Iterable[list[dict[str, Any]]]) -> list[dict[str, Any]]:
-    """One entry per person. People one search kept apart stay apart."""
+    """One entry per person. People one search kept apart stay apart, and so does an unclear pair.
+
+    Each claim keeps the spelling of the name it was found under: its page is checked for that one.
+    """
     out: list[dict[str, Any]] = []
     for found in lists:
-        earlier = list(out)
+        pairs = [(o, raw) for raw in found for o in out if _same_candidate(o, raw)]
         for raw in found:
-            same = next((o for o in earlier if _same_candidate(o, raw)), None)
-            if same is None:
-                out.append(dict(raw))
+            spelled = {"name": raw["name"], "aliases": raw["aliases"]}
+            traits = [t | spelled for t in raw["traits"]]
+            fits = [o for o, r in pairs if r is raw]
+            if len(fits) != 1 or sum(o is fits[0] for o, _ in pairs) != 1:
+                out.append(raw | {"traits": traits})
                 continue
-            earlier.remove(same)
-            for key in ("aliases", "profiles", "traits"):
+            (same,) = fits
+            same["traits"] = [*same["traits"], *traits]
+            same["name"] = max(same["name"], raw["name"], key=lambda n: len(fold(n)))
+            for key in ("aliases", "profiles"):
                 same[key] = [*same[key], *raw[key]]
             for key in ("headline", "organization", "location", "website"):
                 same[key] = same[key] or raw[key]
@@ -192,11 +224,12 @@ def _from_web(
     """A candidate with each claim checked, or None when no cited page supports them at all."""
     name = scrub(raw["name"])
     traits = [_unknown(label) for label in labels]
+    doubts = [scrub(raw["note"])]
     for t in raw["traits"]:
         url, at = t["source_url"], t["trait"] - 1
         if t["status"] == "unknown" or url not in pages or not 0 <= at < len(labels):
             continue
-        check = check_evidence(name, t["quote"], pages[url], raw["aliases"])
+        check = check_evidence(t["name"], t["quote"], pages[url], t["aliases"])
         claim = {
             "label": labels[at],
             "status": t["status"],
@@ -205,24 +238,29 @@ def _from_web(
             "check": check,
         }
         # A trait can come back twice, and the better supported answer stays.
-        if TRUST.get(check, 0.0) > TRUST.get(traits[at]["check"], 0.0):
+        shown = traits[at]
+        if TRUST.get(check, 0.0) > TRUST.get(shown["check"], 0.0):
             traits[at] = claim
+        elif {check, shown["check"]} <= CONFIRMED and (
+            {t["status"], shown["status"]} == {"met", "mismatch"}
+        ):
+            doubts.append(
+                f'Pages disagree on "{labels[at]}": another says "{claim["evidence"]}" ({url}).'
+            )
     if not name or all(t["status"] == "unknown" for t in traits):
         return None
     # A GitHub profile under their name that carries the quote is theirs, and so is what it lists.
     proven = {str(t["source_url"]) for t in traits if t["check"] in ("checked", "page")}
-    github = {
-        u: u
-        for u in proven
-        if (x := profile_link(u)) and x.platform == "github"
-        if (page := pages[u]) and is_about(name, page)
+    spellings = {name, *(t["name"] for t in raw["traits"])}
+    about = {
+        u: page
+        for u in sorted(proven)
+        if (page := pages[u]) and any(is_about(n, page) for n in spellings)
     }
+    github = {u: u for u in about if (x := profile_link(u)) and x.platform == "github"}
     # A speaker or mentor profile about them often links the accounts their own site would.
     linked = {
-        x.url: u
-        for u in sorted(proven - set(github))
-        if (page := pages[u]) and is_about(name, page)
-        for x in page_accounts(name, page)
+        x.url: u for u, page in about.items() if u not in github for x in page_accounts(name, page)
     }
     return _person(
         name,
@@ -230,7 +268,7 @@ def _from_web(
         aliases=list(dict.fromkeys(scrub(a) for a in raw["aliases"])),
         headline=scrub(raw["headline"]),
         organization=scrub(raw["organization"]),
-        note=scrub(raw["note"]),
+        note=" ".join(filter(None, doubts)),
         listed=github,
         linked=linked,
         location=scrub(raw["location"]),
@@ -329,6 +367,25 @@ def _links(p: dict[str, Any]) -> list[dict[str, Any]]:
     return [dataclasses.asdict(x) for x in found]
 
 
+def _refusal(parsed: dict[str, Any]) -> str:
+    if not parsed["decline"]:
+        return ""
+    reason = scrub(parsed["decline_reason"]).strip('"')
+    return reason or "This looks like a search for one private person or a minor."
+
+
+def refusal(request: str) -> str:
+    """Why this request about one named person must not be looked into, or nothing."""
+    return _refusal(parse_description(request))
+
+
+def _reason(error: BaseException) -> str:
+    if isinstance(error, ClaudeError):
+        return str(error)
+    log.warning("web search failed: %s", type(error).__name__)
+    return f"Unexpected {type(error).__name__}."
+
+
 def search(
     description: str,
     *,
@@ -344,9 +401,8 @@ def search(
         "notes": [], "web_searches": [],
         "declined": "",
     }  # fmt: skip
-    if parsed["decline"]:
-        reason = scrub(parsed["decline_reason"]).strip('"')
-        result["declined"] = reason or "This looks like a search for one private person or a minor."
+    if reason := _refusal(parsed):
+        result["declined"] = reason
         return result
     criteria = _criteria(parsed)
     result["web_searches"] = web_queries(criteria)[:1] if criteria else []
@@ -357,14 +413,14 @@ def search(
                 pool.submit(web_people, description, labels, angle=a, exclude=exclude, like=like)
                 for a in ANGLES
             ]
-        errors = [str(e) for job in jobs if isinstance(e := job.exception(), ClaudeError)]
+        errors = [_reason(e) for job in jobs if (e := job.exception())]
         if len(errors) == len(jobs):
             raise ClaudeError(errors[0])
         if errors:
             result["notes"].append(
                 f"One of two web searches failed, so some people may be missing. {errors[0]}"
             )
-        found = _join(job.result() for job in jobs if not isinstance(job.exception(), ClaudeError))
+        found = _join(job.result() for job in jobs if not job.exception())
         progress(f"Checking the pages behind {len(found)} people")
         pages = _pages(t["source_url"] for raw in found for t in raw["traits"])
         kept = [p for raw in found if (p := _from_web(raw, labels, pages))]
@@ -386,11 +442,18 @@ def search(
             web, result["not_confirmed"] = web_job.result()
         except ClaudeError as exc:
             result["notes"].append(str(exc))
-        registry = registry_job.result()
+        registry: list[dict[str, Any]] = []
+        try:
+            registry = registry_job.result()
+        except Exception as exc:  # the web results must survive one odd record
+            log.warning("registries failed: %s", type(exc).__name__)
+            result["notes"].append("The research registries failed, so people may be missing.")
 
     skip = {_name_key(n) for n in exclude}
     people = [p for p in _combine(web, registry) if _name_key(p["name"]) not in skip]
     people.sort(key=lambda p: (-p["score"], p["name"]))
+    if (more := len(people) - MAX_PEOPLE) > 0:
+        result["notes"].append(f"{more} more people matched less well and are not shown.")
     people = people[:MAX_PEOPLE]
     progress(f"Collecting the accounts {len(people)} people list")
     with ThreadPoolExecutor(max_workers=PAGE_WORKERS) as pool:

@@ -57,6 +57,7 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
     monkeypatch.setattr(chat, "search", search)
     monkeypatch.setattr(chat, "profile", profile)
+    monkeypatch.setattr(chat, "refusal", lambda text: "Private." if "ex-partner" in text else "")
     return calls
 
 
@@ -94,10 +95,70 @@ def test_content_for_someone_named_in_the_chat(asked: list[Any]) -> None:
     }  # fmt: skip
 
 
-def test_an_old_id_is_never_taken_for_a_name(asked: list[Any]) -> None:
+@pytest.mark.parametrize("wrong", ["p-0123456789", "p-0123", "P-01 23456789", "p-xyz"])
+def test_an_old_or_broken_id_is_never_taken_for_a_name(asked: list[Any], wrong: str) -> None:
     with pytest.raises(ValueError, match="Search again"):
-        chat.person_content("p-0123456789")
+        chat.person_content(wrong)
+    with pytest.raises(ValueError, match="Search again"):
+        chat.search_people("founders in Hanoi", exclude=[wrong])
     assert asked == []
+
+
+def test_a_name_is_required(asked: list[Any]) -> None:
+    with pytest.raises(ValueError, match="name"):
+        chat.person_content("  ")
+    assert asked == []
+
+
+def test_an_id_works_with_stray_spaces_or_capitals(asked: list[Any]) -> None:
+    (p,) = chat.search_people("founders in Hanoi")["people"]
+    chat.person_content(f" {p['id'].upper()} ")
+    assert asked[-1] == LAN
+
+
+def test_a_website_can_be_given_without_https(asked: list[Any]) -> None:
+    chat.person_content("Minh Sample", website="minh.example.net")
+    assert asked[-1]["website"] == "https://minh.example.net"
+
+
+def test_a_profile_given_as_the_website_is_used_as_a_profile(asked: list[Any]) -> None:
+    chat.person_content("Minh Sample", website="linkedin.com/in/minh-sample")
+    assert (asked[-1]["website"], asked[-1]["profiles"]) == (
+        "", ["https://linkedin.com/in/minh-sample"],
+    )  # fmt: skip
+
+
+def test_what_the_user_adds_about_someone_found_is_used(asked: list[Any]) -> None:
+    (p,) = chat.search_people("founders in Hanoi")["people"]
+    chat.person_content(p["id"], website="https://new.example.net")
+    assert asked[-1] == LAN | {"website": "https://new.example.net"}
+    chat.person_content(p["id"])
+    assert asked[-1] == LAN
+
+
+def test_ids_can_be_left_out_of_a_new_search(asked: list[Any]) -> None:
+    (p,) = chat.search_people("founders in Hanoi")["people"]
+    chat.search_people("founders in Hanoi", exclude=[p["id"], "Minh Sample"])
+    assert asked[-1][1]["exclude"] == ["Lan Example", "Minh Sample"]
+
+
+def test_content_about_a_private_person_is_declined(asked: list[Any]) -> None:
+    out = chat.person_content("Minh Sample", headline="my ex-partner")
+    assert (out["declined"], out["content"], out["accounts"]) == ("Private.", [], [])
+    assert asked == []
+
+
+def test_registry_evidence_is_shown_with_the_rest(
+    asked: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = {"label": "Phd", "status": "met", "evidence": "PhD, Example University",
+              "source_url": "https://orcid.example/1", "check": "record"}  # fmt: skip
+    missing = {"label": "Field", "status": "unknown", "evidence": "", "source_url": None,
+               "check": None}  # fmt: skip
+    monkeypatch.setitem(LAN, "registry_traits", [record, missing])
+    (p,) = chat.search_people("founders in Hanoi")["people"]
+    assert [t["trait"] for t in p["traits"]] == ["Founder", "In Hanoi", "Phd"]
+    assert p["traits"][-1]["how_sure"] == "public record"
 
 
 def test_people_like_someone_found_leave_that_person_out(asked: list[Any]) -> None:

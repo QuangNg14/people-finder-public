@@ -61,8 +61,9 @@ only what the search result says and mark the trait "from a search result, open 
 
 ## 3. Check each person
 
-For every trait, decide yes (the tool's `met`), partly (`partial`), elsewhere (`mismatch`), or not
-found (`unknown`), with the link that shows it.
+For every trait, decide yes (`met`), partly (`partial`), elsewhere (`mismatch`), or not found, with
+the link that shows it. From `search_people`, `met` is a yes only when `how_sure` is "quote found" or
+"public record"; anything else is "to check", and does not count as meeting the trait.
 
 - Treat two pages as the same person only when something besides the name matches.
 - Background counts only when the person, or an organization they belong to, says so publicly.
@@ -78,7 +79,7 @@ found (`unknown`), with the link that shows it.
 ## 4. Answer
 
 Start with how many people meet every trait and how many miss exactly one. Then a table, best
-first, up to 15 people: name and link, current role, one column per trait (yes / partly /
+first, up to 15 people: name and link, current role, one column per trait (yes / to check / partly /
 elsewhere / not found), and the strongest reason to contact them. Break ties by confirmed current
 role, then by how useful the role is for what the user wants. Link the evidence in each cell that
 is not "not found". Say how many more people there are. Then:

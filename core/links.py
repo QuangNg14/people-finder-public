@@ -162,6 +162,7 @@ class _Reader(HTMLParser):
         self.titles: list[str] = []  # the first is the page's; icons have titles too
         self.headings: list[str] = []
         self.data: list[str] = []  # what scripts carry, not shown to a reader
+        self._in_script = False
         self._skip = 0
         self._in_title = False
         self._in_heading = False
@@ -172,6 +173,7 @@ class _Reader(HTMLParser):
         if tag in ("a", "link") and a.get("href"):
             self.links.append((a["href"] or "", "me" in (a.get("rel") or "").lower().split()))
         self._skip += tag in ("script", "style", "noscript")
+        self._in_script = tag == "script"
         if tag == "title":
             self._in_title = True
             self.titles.append("")
@@ -187,6 +189,7 @@ class _Reader(HTMLParser):
         self._break(tag)
         if tag in ("script", "style", "noscript"):
             self._skip = max(0, self._skip - 1)
+            self._in_script = False
         if tag == "title":
             self._in_title = False
         if tag == "h1":
@@ -199,7 +202,7 @@ class _Reader(HTMLParser):
             self.text.append(re.sub(r"\s+", " ", data))
             if self._in_heading:
                 self.headings[-1] += data
-        else:
+        elif self._in_script:
             self.data.append(data)
 
 
@@ -209,14 +212,20 @@ def _read(html: str) -> _Reader:
     return reader
 
 
-_DATA_URL = re.compile(r"https?://[^\s\"'<>\\]+")
+# Hosts such as platform.twitter.com and api.github.com serve code, not accounts.
+_DATA_URL = re.compile(
+    r"https?://(?:(?:www|m|mobile|[a-z]{2})\.)?"
+    rf"(?:{'|'.join(re.escape(host) for host, _, _ in _PATTERNS)})/[^\s\"'<>\\]+"
+)
 
 
-def _data_urls(reader: _Reader) -> list[str]:
-    """Addresses a page keeps only in its script data, where slashes may be escaped."""
-    return _DATA_URL.findall(
-        "".join(reader.data).replace("\\u002F", "/").replace("\\u002f", "/").replace("\\/", "/")
-    )
+def _data_links(reader: _Reader) -> list[Link]:
+    """Accounts a page keeps only in its script data, where slashes may be escaped."""
+    data = "".join(reader.data)
+    for slash in ("\\u002F", "\\u002f", "\\/"):
+        data = data.replace(slash, "/")
+    found = filter(None, map(profile_link, _DATA_URL.findall(data)))
+    return [link for link in found if not link.handle.endswith(".js")]
 
 
 def _is_public(url: str) -> bool:
@@ -276,8 +285,13 @@ def _is_theirs(handle: str, name: str, known: Iterable[str]) -> bool:
     return handle_matches(handle, name) or handle.lower() in {k.lower() for k in known}
 
 
-def own_links(html: str, page_url: str, name: str, known: Iterable[str] = ()) -> list[Link]:
-    """Accounts linked from a page the person controls, without claiming a friend's account."""
+def own_links(
+    html: str, page_url: str, name: str, known: Iterable[str] = (), *, scripts: bool = True
+) -> list[Link]:
+    """Accounts linked from a page the person controls, without claiming a friend's account.
+
+    One that is only in script data may be a commenter's or a tool's, so it is never "own".
+    """
     known = tuple(known)
     seen: dict[tuple[str, str], tuple[Link, bool]] = {}
     zalo = False
@@ -292,16 +306,18 @@ def own_links(html: str, page_url: str, name: str, known: Iterable[str] = ()) ->
             continue
         key = (link.platform, link.handle.lower())
         seen[key] = (link, me or (key in seen and seen[key][1]))
-    visible = {link.platform for link, _ in seen.values()}
-    for link in filter(None, map(profile_link, _data_urls(reader))):
+    shown = set(seen)
+    visible = {platform for platform, _ in shown}
+    for link in _data_links(reader) if scripts else []:
         if link.platform not in visible:
             seen.setdefault((link.platform, link.handle.lower()), (link, False))
     on_platform = Counter(link.platform for link, _ in seen.values())
     out: list[Link] = []
-    for link, me in seen.values():
-        if me or _is_theirs(link.handle, name, known):
+    for key, (link, me) in seen.items():
+        theirs = me or _is_theirs(link.handle, name, known)
+        if theirs and key in shown:
             out.append(replace(link, basis="own", found_on=page_url))
-        elif on_platform[link.platform] == 1:
+        elif theirs or on_platform[link.platform] == 1:
             out.append(replace(link, basis="site", found_on=page_url))
     if zalo:
         # A personal Zalo link is a phone number, so point to the page that offers it instead.
@@ -346,7 +362,8 @@ def _site_links(name: str, website: str, known: Iterable[str]) -> list[Link]:
     if hub and linked:
         # A link page under their name lists only their accounts; another may be a colleague's.
         basis: Basis = "own" if named or is_own_site(name, linked) else "site"
-        found += [replace(x, basis=basis) for x in own_links(linked.html, hub, name, known)]
+        shown = own_links(linked.html, hub, name, known, scripts=False)
+        found += [replace(x, basis=basis) for x in shown]
     return found
 
 
@@ -379,10 +396,16 @@ def collect_links(
         for url, record in (listed or {}).items()
         if (link := profile_link(url))
     ]
+    # A page about them may link its host's LinkedIn, so one found for them comes before it.
+    linkedin = {x.handle.lower() for x in found if x.platform == "linkedin"}
     found += [
         replace(link, basis="site", found_on=page)
         for url, page in (linked or {}).items()
         if (link := profile_link(url))
+        if link.platform != "linkedin"
+        or not linkedin
+        or link.handle.lower() in linkedin
+        or handle_matches(link.handle, name)
     ]
     known = [x.handle for x in found if x.basis == "own"]
     if website and not on_host(website, NO_FETCH):
