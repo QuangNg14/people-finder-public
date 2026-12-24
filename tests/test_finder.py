@@ -312,6 +312,11 @@ def test_a_free_search_that_refuses_once_is_asked_again(
     assert finder._leads("founders in Vietnam") == ([(TEAM, "Team")], [])
 
 
+def test_exa_is_not_asked_again_after_an_error_status(world: dict[str, Any]) -> None:
+    world["leads"] = SourceError("exa", "HTTP 429", 429)  # it may ask for a longer wait
+    assert finder._leads("founders in Vietnam")[1] and len(world["free"]) == 1
+
+
 @pytest.mark.parametrize("error", [TypeError("null text"), AttributeError("a list")])
 def test_an_odd_answer_from_the_free_search_loses_nothing_else(
     world: dict[str, Any], monkeypatch: pytest.MonkeyPatch, error: Exception
@@ -575,6 +580,7 @@ def test_one_community_account_does_not_join_people_with_different_employers(
 
 @pytest.mark.parametrize("own", [
     {"website": "https://lanexample.org"}, {"profiles": ["https://x.com/lan.example"]},
+    {"website": "https://lanexample.github.io"}, {"website": "https://medium.com/@lanexample"},
 ])  # fmt: skip
 def test_an_address_made_of_their_name_joins_two_ways_to_write_an_employer(
     world: dict[str, Any], own: dict[str, Any]
@@ -584,6 +590,18 @@ def test_an_address_made_of_their_name_joins_two_ways_to_write_an_employer(
     world["more"] = [
         _candidate("Lan Example", quote, organization="National University of Singapore", **own)
     ]
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
+    assert len(finder.search("x")["people"]) == 1
+
+
+def test_their_linkedin_joins_them_also_when_one_search_only_cites_it(
+    world: dict[str, Any],
+) -> None:
+    quote, mine = "co-founder of Example Tools", LINKEDIN + "lan-example"
+    world["people"] = [_candidate("Lan Example", quote, organization="NUS", profiles=[mine])]
+    other = _candidate("Lan Example", quote, organization="National University of Singapore")
+    other["traits"].append({"trait": 2, "status": "met", "quote": "Hanoi", "source_url": mine})
+    world["more"] = [other]
     world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
     assert len(finder.search("x")["people"]) == 1
 

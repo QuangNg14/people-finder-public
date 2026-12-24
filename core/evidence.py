@@ -385,7 +385,7 @@ def _is_hosted(host: str) -> bool:
     return any(host == h or host.endswith("." + h) for h in HOSTED_SITES)
 
 
-def _address_is_theirs(name: str, url: str) -> bool:
+def address_is_theirs(name: str, url: str) -> bool:
     host, path = _address(url)
     parts = host.split(".")[:-1]
     if _is_hosted(host):
@@ -395,7 +395,7 @@ def _address_is_theirs(name: str, url: str) -> bool:
 
 def is_about(name: str, page: Page) -> bool:
     """The page is about this person: its title is their name, or its address is."""
-    return _is_name(name, page.title) or _address_is_theirs(name, page.url)
+    return _is_name(name, page.title) or address_is_theirs(name, page.url)
 
 
 def is_own_site(name: str, page: Page) -> bool:
@@ -403,7 +403,7 @@ def is_own_site(name: str, page: Page) -> bool:
     host, path = _address(page.url)
     front = _FRONT.fullmatch(path) is not None or host in LINK_PAGES
     named = _is_name(name, page.title) or _is_name(name, page.heading)
-    return _address_is_theirs(name, page.url) or (front and named)
+    return address_is_theirs(name, page.url) or (front and named)
 
 
 def _site_key(name: str, site: str) -> str:
@@ -446,7 +446,7 @@ def same_person(
         host, path = _address(page.url)
         if re.match(rf"(?:[\w-]+\.)*{re.escape(key)}(?![\w.-])", host + path):
             # Their posts rarely repeat their name, but a site can turn out to be a company's.
-            sure = _address_is_theirs(name, site) or names_person(name, page) == "checked"
+            sure = address_is_theirs(name, site) or names_person(name, page) == "checked"
             return "checked" if sure else "open"
     named = names_person(name, page, aliases)
     if page is None or named != "checked":

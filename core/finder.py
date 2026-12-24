@@ -22,6 +22,7 @@ from core.engine import run_sources
 from core.evidence import (
     HOSTED_SITES,
     Page,
+    address_is_theirs,
     check_evidence,
     handle_matches,
     is_about,
@@ -29,6 +30,7 @@ from core.evidence import (
     same_person,
     scrub,
 )
+from core.http import SourceError
 from core.links import (
     NO_FETCH,
     Link,
@@ -124,6 +126,8 @@ def _leads(query: str) -> tuple[list[tuple[str, str]], list[str]]:
             return free_search(query), []
         except Exception as exc:  # one odd answer must not lose the whole search
             log.info("no leads: %s", type(exc).__name__)
+            if isinstance(exc, SourceError) and exc.status:
+                break  # too many requests, or a refused key: asking again soon makes it worse
             time.sleep(pause)
     return [], _coverage([SOURCE_NAMES[SourceName.EXA]], [])
 
@@ -221,8 +225,8 @@ def _same_candidate(a: dict[str, Any], b: dict[str, Any]) -> bool:
 def _named_after(kind: str, address: str, name: str) -> bool:
     """Whether a site or handle is made of this name, so no community or employer shares it."""
     if kind == "site":
-        address = address.split("/")[0].rpartition(".")[0]
-    return handle_matches(address, name)
+        return address_is_theirs(name, f"https://{address}")
+    return handle_matches(address.removeprefix("linkedin:"), name)
 
 
 def _spelled(name: str) -> str:
