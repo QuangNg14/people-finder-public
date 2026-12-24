@@ -7,8 +7,8 @@ description: Use when the user describes people they want to find, meet, contact
 
 Two tools do the work: `search_people` and `person_content` from the `people-core` MCP server (load
 them with ToolSearch if they are deferred). They search the web twice, look up every quote on the page
-it cites, and collect public accounts. Then the user's own Chrome shows what a search cannot read.
-You present the result and handle what the user asks next.
+it cites, and collect public accounts. You match a few more accounts, present the result and handle what
+the user asks next.
 
 ## Which call
 
@@ -22,8 +22,10 @@ You present the result and handle what the user asks next.
 | A narrower list, a comparison, "which ones have LinkedIn" | answer from the results in this chat, no new search |
 | A message to someone | draft it here from facts in the results; the user sends it |
 
-Before a search, say in one line that it takes two to four minutes. If the tools are missing, say
-the `people-core` server is not connected in this session and stop.
+Before a search, say in one line that it takes two to four minutes. If the user already asked for their
+Chrome, add: "Google and social sites can restrict an account for automated use, so I open few pages and
+never LinkedIn." If the tools are missing, say the `people-core` server is not connected in this session
+and stop.
 
 ## Match their accounts
 
@@ -33,18 +35,20 @@ user's accounts, and their Chrome is opened only when they ask or agree.
 
 1. **Before you answer**, for the first 3 people of a list, or the person in `person_content`: one
    `WebSearch` each, all at once, for the name and employer, with `allowed_domains` linkedin.com,
-   facebook.com, instagram.com, threads.com and x.com. Read the titles in the results; open none of them.
-2. **In the user's Chrome, only when they ask for it or say yes to your offer**, for people they name, at most
-   3 people per chat, then give the links. Take the addresses from `search_in_your_own_accounts`: first
-   `google`, with name and employer for `NAME`, which covers every network on one page; then Facebook,
-   Threads or X by name for an account still missing. Each page is opened once. Open the first with
-   `navigate` and `newTab: true` and keep to that tab; per page, one `browser_batch` with `navigate`, `wait`
-   5 seconds to load and `get_page_text` (4000 characters), and read it before the next. When a match has no
+   facebook.com, instagram.com, threads.com and x.com. Read the titles in the results, use only addresses
+   listed there, and open none of them.
+2. **In the user's Chrome, only when they ask for it or say yes to your offer**, for people they name, at
+   most 3 people per chat, then give the links. Take the addresses from `search_in_your_own_accounts`:
+   first `google`, with name and employer (put them for `NAME`, or add the employer when only the name is
+   there), which covers every network on one page; then Facebook, Threads or X by name for an account
+   still missing. Each page is opened once. Open the first with `navigate` and `newTab: true` and keep to
+   that tab, going to the next page with `navigate`. On each page, one `browser_batch` with `wait` 5
+   seconds to load and `get_page_text` (4000 characters), and read it before the next. When a match has no
    address, `read_page` (`all`) on the page still open shows it. Close the tab when done.
 3. **Never open linkedin.com**, also when asked: say why in one line and give the link to click.
 
-Offer step 2 once, at the end, for the people whose accounts are still missing, and say that Google and
-these sites can restrict an account for automated use.
+Offer step 2 once, at the end, for the people whose accounts are still missing, and say in the offer that
+Google and these sites can restrict an account for automated use.
 
 It is them when the employer, their own site, or both role and city match what you already know. The name
 alone is not enough, and neither is a copied bio with almost no followers.

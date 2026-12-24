@@ -384,8 +384,9 @@ people and answer follow-ups. The page stays as another view of the same code.
 
 Every question runs two web searches at once, one leaning on events and communities, one on work and
 personal pages. Two entries become one person when they share a LinkedIn profile and the names agree.
-Without one, the names must be spelled the same, accents included, and they must share a site, account
-or cited page while no account or employer differs and no second person fits. Any other likely pair is
+Without one, the names must be spelled the same, accents included, no account may differ, and no second
+person may fit. They then need a shared site or account made of their name, or a shared site, account or
+cited page while no employer differs. Any other likely pair is
 shown twice, each with a note. Accounts are also read from a cited page about the person and from data
 a page keeps in its scripts, and those are never labelled as the person's own.
 
@@ -433,7 +434,7 @@ own results also held up to ten copies of a known person, which is why a name al
 Google page shows. Those stay a link or an offer.
 
 **Risk that remains:** a page opened in the owner's Chrome is still automated use of their account, so the
-offer says that before they agree.
+skill says that before it starts.
 
 **Rejected:** tricks that make automated reading look human, opening profiles one by one, and running this
 from the headless search (no one watching, and web text could steer a signed-in browser).
