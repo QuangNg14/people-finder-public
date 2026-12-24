@@ -23,6 +23,8 @@ def port(monkeypatch: pytest.MonkeyPatch) -> Iterator[int]:
             raise ClaudeError("Claude could not finish: signed out")
         if description == "bug":
             raise KeyError("secret detail")
+        if description == "emoji":
+            return {"people": [], "text": "cut \ud83d"}
         return {"people": [], "description": description, "exclude": list(kw["exclude"])}
 
     monkeypatch.setattr(server, "search", search)
@@ -79,6 +81,25 @@ def test_known_failures_are_explained_and_unknown_ones_are_not_leaked(port: int)
     assert "signed out" in _finish(port, "/api/search", {"description": "boom"})["error"]
     failed = _finish(port, "/api/search", {"description": "bug"})
     assert failed["state"] == "failed" and "secret detail" not in failed["error"]
+
+
+def test_a_cut_off_emoji_does_not_lose_the_result(port: int) -> None:
+    assert _finish(port, "/api/search", {"description": "emoji"})["state"] == "done"
+
+
+def test_stopping_drops_searches_that_have_not_started() -> None:
+    jobs, gate, ran = server.Jobs(), threading.Event(), []
+
+    def work(_: Any) -> dict[str, Any]:
+        gate.wait(5)
+        ran.append(1)
+        return {}
+
+    for _ in range(server.WORKERS + 3):
+        jobs.start(work)
+    threading.Timer(0.1, gate.set).start()
+    jobs.close()
+    assert len(ran) == server.WORKERS
 
 
 def test_other_sites_cannot_use_the_server(port: int) -> None:

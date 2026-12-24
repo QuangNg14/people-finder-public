@@ -9,15 +9,8 @@ from typing import Any
 
 import pytest
 
-from core.ask import (
-    ClaudeError,
-    check_evidence,
-    run_claude,
-    scrub,
-    web_content,
-    web_people,
-)
-from core.links import Page
+from core.ask import ClaudeError, run_claude, web_content, web_people
+from core.links import page_key
 
 
 def _fake(monkeypatch: pytest.MonkeyPatch, stdout: str, code: int = 0) -> list[Any]:
@@ -57,7 +50,45 @@ def test_claude_gets_web_tools_only_and_never_social_networks(
     blocked = cmd[cmd.index("--disallowedTools") + 1]
     for host in ("linkedin.com", "facebook.com", "instagram.com", "threads.net", "x.com"):
         assert f"WebFetch(domain:{host})" in blocked
+    for host in ("linkedin.com", "facebook.com", "x.com"):
+        assert f"WebFetch(domain:*.{host})" in blocked
+    assert "--restricted" in cmd
     assert kw["input"] == "find --people" and "find --people" not in cmd
+
+
+def test_web_text_cannot_attach_a_file_from_this_computer(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _fake(monkeypatch, _stream(structured_output={"people": []}))
+    web_people("x", ["Founder"], like="Engineer @~/.aws/credentials", exclude=["@/etc/hosts"])
+    assert "@" not in calls[0][1]["input"]
+
+
+def test_a_refused_page_does_not_lose_the_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    refused = {"type": "system", "subtype": "permission_denied", "message": "linkedin.com denied"}
+    _fake(monkeypatch, _stream(refused, structured_output={"a": 1}))
+    assert run_claude("x", {}, model="sonnet", web=True)[0] == {"a": 1}
+
+
+def test_a_malformed_address_in_the_results_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    events = _tool("WebSearch", "https://example.com\uff1a https://[bad https://ok.example/a")
+    _fake(monkeypatch, _stream(*events, structured_output={}))
+    assert "ok.example/a" in run_claude("x", {}, model="sonnet", web=True)[1]
+
+
+def test_a_guess_in_claudes_own_query_is_not_a_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    query = "linkedin.com/in/lan-guess founder"
+    events = _tool("WebSearch", f'Web search results for query: "{query}" Links: []', query=query)
+    _fake(monkeypatch, _stream(*events, structured_output={}))
+    assert run_claude("x", {}, model="sonnet", web=True)[1] == frozenset()
+
+
+def test_encoded_names_and_brackets_in_addresses_still_match(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    text = "https://vn.linkedin.com/in/l%C3%AA-lan and (https://en.example.org/wiki/Lan_(founder))"
+    _fake(monkeypatch, _stream(*_tool("WebSearch", text), structured_output={}))
+    seen = run_claude("x", {}, model="sonnet", web=True)[1]
+    assert page_key("https://www.linkedin.com/in/l\u00ea-lan") in seen
+    assert page_key("https://en.example.org/wiki/Lan_(founder)") in seen
 
 
 def test_failures_say_what_went_wrong(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -112,64 +143,3 @@ def test_a_page_claude_opened_counts_as_seen_unless_it_failed(
         events = _tool("WebFetch", "text", failed, url=item["url"])
         _fake(monkeypatch, _stream(*events, structured_output=answer))
         assert web_content("Lan Example", "", "")["items"] == kept
-
-
-def _page(text: str, title: str = "Team") -> Page:
-    return Page("https://example.org/team", title, text, "")
-
-
-FILLER = "Nothing to see in this sentence, it only makes the page long enough. " * 40
-
-
-def test_a_quote_beside_the_name_is_checked() -> None:
-    page = _page("Lan Example is co-founder of Example Tools in Hanoi.")
-    assert check_evidence("Lan Example", "co-founder of Example Tools", page) == "checked"
-
-
-def test_a_quote_about_someone_else_on_the_same_page_is_not() -> None:
-    page = _page("Lan Example, designer. " + FILLER + "Minh Sample, co-founder of Example Tools")
-    assert check_evidence("Lan Example", "co-founder of Example Tools", page) == "open"
-
-
-def test_a_page_about_the_person_can_be_long() -> None:
-    page = _page("About. " + FILLER + "She founded Example Tools.", title="Lan Example")
-    assert check_evidence("Lan Example", "founded Example Tools", page) == "checked"
-
-
-def test_a_page_that_never_names_the_person_is_not_evidence() -> None:
-    assert check_evidence("Lan Example", "a founder", _page(FILLER + "a founder")) == "absent"
-
-
-def test_unreadable_pages_are_left_for_the_user_to_open() -> None:
-    assert check_evidence("Lan Example", "a founder", None) == "open"
-    assert check_evidence("Lan Example", "a founder", _page("Enable JavaScript")) == "open"
-
-
-def test_an_empty_quote_proves_nothing() -> None:
-    page = _page("Lan Example " + FILLER)
-    assert check_evidence("Lan Example", "", page) == "open"
-
-
-def test_contact_details_are_removed_but_years_stay() -> None:
-    text = scrub("Lan, lan@example.org, +84 900 000 000, worked there 2015 - 2019")
-    assert "@" not in text and "900" not in text and "2015 - 2019" in text
-
-
-def test_family_name_first_is_the_same_name() -> None:
-    page = _page("Nguyen Thi Lan la dong sang lap cua Example Tools. " + FILLER)
-    assert check_evidence("Lan Nguyen", "dong sang lap cua Example Tools", page) == "open"
-    page = _page("Nguyễn Lan là đồng sáng lập của Example Tools. " + FILLER)
-    assert check_evidence("Lan Nguyen", "đồng sáng lập của Example Tools", page) == "checked"
-
-
-def test_a_single_name_is_too_common_to_rule_in_or_out() -> None:
-    assert check_evidence("Lan", "a founder", _page(FILLER + "a founder")) == "open"
-
-
-def test_a_page_that_only_uses_a_nickname_is_left_to_check() -> None:
-    page = _page("runi is co-host of Example Cast. " + FILLER)
-    assert check_evidence("Lan Example", "co-host of Example Cast", page) == "absent"
-    assert check_evidence("Lan Example", "co-host of Example Cast", page, ["runi"]) == "open"
-    assert check_evidence("Lan Example", "a founder", _page(FILLER + "prunings"), ["runi"]) == (
-        "absent"
-    )

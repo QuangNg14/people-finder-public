@@ -8,10 +8,12 @@ import pytest
 
 from core import finder
 from core.ask import ClaudeError
-from core.links import Link, Page
+from core.evidence import Page
+from core.links import Link
 from core.models import SourceName as S
-from core.people import Criteria, PeopleResult, judge
+from core.people import Criteria, PeopleResult, SearchStep, judge
 from core.resolve import resolve_identity
+from core.sources.base import SourceOutcome
 from tests.helpers import hit
 
 FILLER = "Nothing to see in this sentence, it only makes the page long enough. " * 5
@@ -34,6 +36,7 @@ def _candidate(name: str, *quotes: str, url: str = TEAM, **over: Any) -> dict[st
     return {
         "name": name,
         "headline": "Founder, Example Tools",
+        "organization": "Example Tools",
         "location": "Hanoi, Vietnam",
         "website": "",
         "profiles": [],
@@ -50,7 +53,7 @@ def _candidate(name: str, *quotes: str, url: str = TEAM, **over: Any) -> dict[st
 def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """What Claude, the web pages, and the registries will answer."""
     w: dict[str, Any] = {"parsed": dict(PARSED), "people": [], "pages": {}, "registry": [],
-                         "asked": [], "criteria": []}  # fmt: skip
+                         "asked": [], "criteria": [], "steps": []}  # fmt: skip
 
     def web(description: str, traits: list[str], **kw: Any) -> list[dict[str, Any]]:
         w["asked"].append((description, traits, kw))
@@ -61,7 +64,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     def registry(criteria: Criteria, **_: Any) -> PeopleResult:
         w["criteria"].append(criteria)
         people = [judge(e, criteria) for e in resolve_identity(w["registry"])]
-        return PeopleResult(criteria, people, [], not_shown=0)
+        return PeopleResult(criteria, people, w["steps"], not_shown=0)
 
     monkeypatch.setattr(finder, "parse_description", lambda _: w["parsed"])
     monkeypatch.setattr(finder, "web_people", web)
@@ -136,6 +139,76 @@ def test_a_declined_request_searches_nothing(world: dict[str, Any]) -> None:
     assert r["declined"] and r["people"] == [] and world["asked"] == []
 
 
+@pytest.mark.parametrize("reason", ["", '""'])
+def test_a_declined_request_always_says_so(world: dict[str, Any], reason: str) -> None:
+    world["parsed"] |= {"decline": True, "decline_reason": reason}
+    assert "private person" in finder.search("find my ex")["declined"]
+
+
+def test_a_company_page_on_github_is_not_the_founders(world: dict[str, Any]) -> None:
+    url = "https://github.com/exampletools"
+    world["people"] = [_candidate("Lan Example", "co-founder of Example Tools", url=url)]
+    text = f"Lan Example is co-founder of Example Tools. {FILLER}"
+    world["pages"][url] = Page(url, "Example Tools \u00b7 GitHub", text, "")
+    (p,) = finder.search("x")["people"]
+    assert p["traits"][0]["check"] == "checked" and p["listed"] == {}
+
+
+def test_a_weaker_second_answer_does_not_replace_a_checked_one(world: dict[str, Any]) -> None:
+    other = "https://example.org/other"
+    person = _candidate("Lan Example", "co-founder of Example Tools")
+    person["traits"].append(
+        {"trait": 1, "status": "partial", "quote": "made up words here", "source_url": other}
+    )
+    world["people"] = [person]
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
+    (p,) = finder.search("x")["people"]
+    assert (p["traits"][0]["status"], p["traits"][0]["check"]) == ("met", "checked")
+
+
+@pytest.mark.parametrize(
+    "contact",
+    ["mailto:lan@example.org", "https://zalo.me/0900000000", "https://wa.me/84900000000", "tel:1"],
+)
+def test_a_contact_link_is_never_a_website(world: dict[str, Any], contact: str) -> None:
+    world["people"] = [_candidate("Lan Example", "co-founder of Example Tools", website=contact)]
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
+    (p,) = finder.search("x")["people"]
+    assert p["website"] == ""
+    record = "https://orcid.org/0000-0002-1825-0097"
+    world["parsed"] |= {"schools": ["Example University"]}
+    school = {"org": "Example University", "city": None, "region": None, "country": None,
+              "title": "PhD", "department": None, "start": None, "end": None}  # fmt: skip
+    world["people"] = []
+    world["registry"] = [
+        hit(S.ORCID, record, "Lan Example", snippet="Reach me: lan@example.org", education=[school],
+            links=[contact, "https://[bad"])
+    ]  # fmt: skip
+    (p,) = finder.search("x")["people"]
+    assert p["website"] == "" and "@" not in p["headline"]
+
+
+def test_a_source_that_failed_is_named(world: dict[str, Any]) -> None:
+    world["parsed"] |= {"schools": ["Example University"]}
+    world["steps"] = [
+        SearchStep(S.ORCID, "q", None, 0, "HTTP 503"),
+        SearchStep(S.OPENALEX, "", None, 0, "skipped: only useful with both"),
+        SearchStep(S.EXA, "q", None, 0, "missing_key (set EXA_API_KEY)"),
+        SearchStep(S.EXA, "q", None, 0, "empty"),
+    ]
+    notes = finder.search("x")["notes"]
+    assert notes == [
+        "No answer from ORCID, so some results may be missing.",
+        "Not searched, no key set: Exa.",
+    ]
+
+
+def test_names_in_other_scripts_are_not_all_the_same(world: dict[str, Any]) -> None:
+    world["people"] = [_candidate("\u5c71\u7530 \u4f8b", "co-founder of Example Tools")]
+    found = finder.search("x", exclude=["\u4f50\u85e4 \u4f8b"])["people"]
+    assert [p["name"] for p in found] == ["\u5c71\u7530 \u4f8b"]
+
+
 def test_an_empty_reason_in_quotes_does_not_stop_the_search(world: dict[str, Any]) -> None:
     r = finder.search("developer tool founders in Vietnam")
     assert r["declined"] == "" and len(world["asked"]) == 1
@@ -193,6 +266,7 @@ def test_profile_content_must_name_the_person(
     world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     talk, other = "https://conf.example/talk", "https://conf.example/other"
+    news, own = "https://news.example/arrest", "https://blog.lan.example.org/post"
     monkeypatch.setattr(
         finder,
         "web_content",
@@ -202,20 +276,58 @@ def test_profile_content_must_name_the_person(
             "items": [
                 {"kind": "talk", "title": "Shipping tools", "url": talk, "date": "2026-05"},
                 {"kind": "talk", "title": "Shoes", "url": other, "date": ""},
+                {"kind": "news", "title": "Arrest", "url": news, "date": ""},
+                {"kind": "article", "title": "Call 0900 000 000", "url": own, "date": ""},
                 {"kind": "talk", "title": "Bad", "url": "javascript:alert(1)", "date": ""},
             ],
         },
     )
-    monkeypatch.setattr(finder, "run_sources", lambda *_: [])
+    outcomes = [
+        SourceOutcome(S.ITUNES, [], "error", "HTTP 503"),
+        SourceOutcome(S.YOUTUBE, [], "missing_key", "set YOUTUBE_API_KEY"),
+    ]
+    monkeypatch.setattr(finder, "run_sources", lambda *_: outcomes)
     monkeypatch.setattr(
         finder,
         "collect_links",
         lambda name, site, urls, **_: [Link("linkedin", u, "l") for u in urls],
     )
     world["pages"] = {
-        talk: Page(talk, "Talk", f"Lan Example on shipping tools. {FILLER}", ""),
+        talk: Page(talk, "Talk", f"Lan Example of Example Tools on shipping. {FILLER}", ""),
+        news: Page(news, "News", f"Police arrested Lan Example on Monday. {FILLER}", ""),
+        own: Page(own, "Post", f"Lan Example. {FILLER}", ""),
         other: Page(other, "Shoes", FILLER, ""),
     }
-    r = finder.profile({"name": "Lan Example", "headline": "Founder", "website": ""})
-    assert [(i["title"], i["check"]) for i in r["items"]] == [("Shipping tools", "checked")]
+    r = finder.profile(
+        {
+            "name": "Lan Example",
+            "headline": "Founder, Example Tools",
+            "organization": "Example Tools",
+            "website": "https://lan.example.org",
+        }
+    )
+    assert {i["title"]: i["check"] for i in r["items"]} == {
+        "Shipping tools": "checked",
+        "Arrest": "open",
+        "Call": "checked",
+    }
     assert r["links"][0]["platform"] == "linkedin"
+    assert r["notes"] == [
+        "No answer from Apple Podcasts, so some results may be missing.",
+        "Not searched, no key set: YouTube.",
+    ]
+
+
+def test_content_under_a_nickname_is_kept_to_check(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://show.example/1"
+    item = {"kind": "podcast", "title": "Episode 1", "url": url, "date": ""}
+    monkeypatch.setattr(
+        finder, "web_content", lambda *_: {"website": "", "profiles": [], "items": [item]}
+    )
+    monkeypatch.setattr(finder, "run_sources", lambda *_: [])
+    world["pages"] = {url: Page(url, "Show", f"Our guest runi. {FILLER}", "")}
+    assert finder.profile({"name": "Lan Example"})["items"] == []
+    (kept,) = finder.profile({"name": "Lan Example", "aliases": ["runi"]})["items"]
+    assert kept["check"] == "open"

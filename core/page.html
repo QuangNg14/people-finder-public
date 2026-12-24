@@ -69,7 +69,7 @@ const EXAMPLES = [
 ];
 const PLATFORM = {linkedin:'LinkedIn',facebook:'Facebook',instagram:'Instagram',threads:'Threads',x:'X',youtube:'YouTube',
   tiktok:'TikTok',bluesky:'Bluesky',github:'GitHub',podcast:'Podcast',zalo:'Zalo'};
-const BASIS = [['own','Listed by them'],['site','On their site, may be a company account'],['search','Found by search, check it is them']];
+const BASIS = [['own','Listed by them'],['site','On a linked site, may be a company or someone else'],['search','Found by search, check it is them']];
 const KIND = [['podcast','Podcasts'],['video','Videos'],['talk','Talks'],['interview','Interviews'],['article','Articles'],
   ['news','News'],['paper','Papers'],['code','Code']];
 const LOOKUP = [
@@ -188,7 +188,7 @@ const run = async (path, body, step) => {
       const got = await fetch('/api/jobs/' + started.job);
       const job = await got.json();
       if (!got.ok) throw new Error('The server was restarted. Search again.');
-      if (job.state === 'done') { say(''); return job.result; }
+      if (job.state === 'done') return job.result;
       if (job.state === 'failed') throw new Error(job.error);
       step(`${job.step}, ${Math.round((Date.now() - began) / 1000)} s`);
     }
@@ -205,6 +205,7 @@ const find = async (body, title) => {
   const r = await run('/api/search', body, step => say(step));
   setBusy(false);
   if (!r) return;
+  say('');
   if (!body.like) views = [];
   views.push({...r, title});
   current = views.length - 1;

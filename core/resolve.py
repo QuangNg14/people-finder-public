@@ -63,6 +63,9 @@ SHARED_HOSTS = frozenset(
         "blogspot.com",
         "notion.site",
         "linktr.ee",
+        "about.me",
+        "beacons.ai",
+        "bio.link",
     }
 )
 ORG_STOPWORDS = frozenset({"inc", "llc", "ltd", "corp", "corporation", "co", "the", "company"})
@@ -84,7 +87,8 @@ _ORCID = re.compile(r"(\d{4}-\d{4}-\d{4}-\d{3}[\dX])")
 def fold(text: str) -> str:
     """Casefold, strip accents, and reduce to alphanumeric tokens separated by single spaces."""
     # The Vietnamese d with stroke has no decomposition, so it would otherwise be dropped.
-    plain = (text or "").replace("\u0111", "d").replace("\u0110", "D")
+    # Some keyboards type it as the Icelandic eth, which looks the same in capitals.
+    plain = re.sub("[\u0111\u0110\u00f0\u00d0]", "d", text or "")
     decomposed = unicodedata.normalize("NFKD", plain)
     ascii_only = "".join(c for c in decomposed if not unicodedata.combining(c))
     return " ".join(re.sub(r"[^0-9a-z]+", " ", ascii_only.casefold()).split())
@@ -161,7 +165,10 @@ def personal_domain(url: str | None) -> str | None:
         return None
     if "://" not in url:
         url = "https://" + url
-    host = urlsplit(url).netloc.lower().removeprefix("www.")
+    try:
+        host = urlsplit(url).netloc.lower().removeprefix("www.")
+    except ValueError:  # an address typed by hand, such as "https://[lab"
+        return None
     if not host or "." not in host:
         return None
     if host in SHARED_HOSTS or any(host.endswith("." + h) for h in SHARED_HOSTS):

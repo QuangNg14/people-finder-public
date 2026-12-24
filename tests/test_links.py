@@ -11,6 +11,9 @@ import respx
 
 from core.links import Link, collect_links, fetch_page, own_links, profile_link
 
+SITE = "https://lan.example.org/"
+SITE_X = "https://podcast.example.net/"
+
 
 @pytest.fixture(autouse=True)
 def public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -69,6 +72,18 @@ def test_posts_shares_and_lookalikes_are_not_profiles(url: str) -> None:
     assert profile_link(url) is None
 
 
+def test_an_encoded_name_is_one_handle() -> None:
+    a = profile_link("https://www.linkedin.com/in/l%C3%AA-lan")
+    b = profile_link("https://www.linkedin.com/in/l\u00ea-lan")
+    assert a is not None and b is not None and a.handle == b.handle
+
+
+def test_a_malformed_address_is_not_a_profile() -> None:
+    assert profile_link("https://[bad") is None
+    html = '<a href="https://[bad">x</a><a href="https://x.com/lanexample">x</a>'
+    assert [x.handle for x in own_links(html, SITE, "Lan Example")] == ["lanexample"]
+
+
 def test_a_zalo_link_never_exposes_the_number() -> None:
     html = '<a href="https://zalo.me/0900000000">Zalo</a>'
     (found,) = own_links(html, "https://lan.example.org", "Lan Example")
@@ -95,6 +110,82 @@ def test_only_links_that_look_like_the_owner_are_theirs() -> None:
 def test_a_shared_surname_is_not_enough_to_claim_an_account() -> None:
     html = """<a href="https://x.com/minhnguyen">a</a><a href="https://x.com/huongnguyen">b</a>"""
     assert own_links(html, "https://lan.example.org", "Lan Nguyen") == []
+
+
+@pytest.mark.parametrize(
+    ("name", "handle"),
+    [
+        ("Nguy\u1ec5n Th\u1ecb Lan", "nguyenthimai"),
+        ("Nguy\u1ec5n Th\u1ecb Lan", "nguyen.thi"),
+        ("An Le", "alexandra"),
+        ("Lan Nguyen", "huonglannguyen"),
+    ],
+)
+def test_a_handle_must_be_made_of_the_name(name: str, handle: str) -> None:
+    html = f'<a href="https://x.com/{handle}">a</a><a href="https://x.com/other">b</a>'
+    assert own_links(html, SITE, name) == []
+
+
+@pytest.mark.parametrize("handle", ["lannguyen92", "nguyen.lan", "nguyenthilan", "lan_nguyen"])
+def test_the_usual_ways_to_write_a_handle_match(handle: str) -> None:
+    html = f'<a href="https://x.com/{handle}">a</a><a href="https://x.com/other">b</a>'
+    (found,) = own_links(html, SITE, "Nguy\u1ec5n Th\u1ecb Lan")
+    assert found.handle == handle and found.basis == "own"
+
+
+def test_a_site_that_mentions_them_gives_only_handles_that_match_their_name() -> None:
+    html = """<title>Minh Sample's podcast</title><p>Guest: Lan Example</p>
+      <a rel="me" href="https://x.com/minhsample">host</a>
+      <a href="https://www.instagram.com/thepodcast">show</a>
+      <a href="https://zalo.me/0900000000">Zalo</a>
+      <a href="https://linktr.ee/minhsample">all my links</a>
+      <a href="https://www.linkedin.com/in/lan-example">guest</a>"""
+    with respx.mock(assert_all_called=False) as router:
+        router.get(SITE_X).mock(return_value=httpx.Response(200, html=html))
+        hub = router.get("https://linktr.ee/minhsample").mock(return_value=httpx.Response(200))
+        found = collect_links("Lan Example", SITE_X, [])
+    assert [(x.platform, x.basis) for x in found] == [("linkedin", "site")]
+    assert not hub.called
+
+
+def test_a_github_page_under_another_name_gives_nothing_more() -> None:
+    accounts = [{"provider": "x", "url": "https://x.com/examplecorp"}]
+    with respx.mock(assert_all_called=False) as router:
+        router.get("https://api.github.com/users/examplecorp").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "login": "examplecorp",
+                    "html_url": "https://github.com/examplecorp",
+                    "name": "Example Corp",
+                },
+            )
+        )
+        router.get("https://api.github.com/users/examplecorp/social_accounts").mock(
+            return_value=httpx.Response(200, json=accounts)
+        )
+        url = "https://github.com/examplecorp"
+        found = collect_links("Lan Example", None, [], listed={url: url})
+    assert found == []
+
+
+def test_a_company_account_does_not_hide_a_personal_one() -> None:
+    html = '<title>Lan Example</title><a href="https://x.com/examplecorp">x</a>'
+    with respx.mock(assert_all_called=False) as router:
+        router.get(SITE).mock(return_value=httpx.Response(200, html=html))
+        found = collect_links("Lan Example", SITE, ["https://x.com/lanexample"])
+    assert {(x.handle, x.basis) for x in found} == {
+        ("examplecorp", "site"),
+        ("lanexample", "search"),
+    }
+
+
+def test_a_page_that_trickles_in_is_given_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = iter(range(0, 10_000, 15))
+    monkeypatch.setattr("core.links.time.monotonic", lambda: next(clock))
+    with respx.mock(assert_all_called=False) as router:
+        router.get(SITE).mock(return_value=httpx.Response(200, html="<p>slow</p>"))
+        assert fetch_page(SITE) is None
 
 
 def test_pages_on_this_machine_or_network_are_never_fetched() -> None:
@@ -129,9 +220,6 @@ def test_social_networks_are_never_fetched() -> None:
         ):
             assert fetch_page(url) is None
         assert not route.called
-
-
-SITE = "https://lan.example.org/"
 
 
 def _mock(router: respx.MockRouter, site_html: str, blog: str, accounts: list[Any]) -> None:
@@ -180,7 +268,9 @@ def test_a_link_page_on_their_site_is_followed_once() -> None:
     hub = "https://linktr.ee/lanexample"
     with respx.mock(assert_all_called=False) as router:
         router.get(SITE).mock(
-            return_value=httpx.Response(200, html=f'<p>Lan Example</p><a href="{hub}">all</a>')
+            return_value=httpx.Response(
+                200, html=f'<title>Lan Example</title><a href="{hub}">all</a>'
+            )
         )
         router.get(hub).mock(
             return_value=httpx.Response(200, html='<a href="https://www.threads.net/@lan.x">t</a>')
@@ -190,7 +280,7 @@ def test_a_link_page_on_their_site_is_followed_once() -> None:
 
 
 def test_the_strongest_basis_wins_for_the_same_account() -> None:
-    html = '<p>Lan Example</p><a rel="me" href="https://www.linkedin.com/in/lan-example">in</a>'
+    html = '<title>Lan Example</title><a rel="me" href="https://www.linkedin.com/in/lan-example">in</a>'
     with respx.mock(assert_all_called=False) as router:
         router.get(SITE).mock(return_value=httpx.Response(200, html=html))
         found = collect_links("Lan Example", SITE, ["https://vn.linkedin.com/in/lan-example"])
@@ -200,7 +290,7 @@ def test_the_strongest_basis_wins_for_the_same_account() -> None:
 
 
 def test_a_guess_is_not_shown_beside_the_account_they_list() -> None:
-    html = '<p>Lan Example</p><a rel="me" href="https://www.youtube.com/@lanexample">yt</a>'
+    html = '<title>Lan Example</title><a rel="me" href="https://www.youtube.com/@lanexample">yt</a>'
     with respx.mock(assert_all_called=False) as router:
         router.get(SITE).mock(return_value=httpx.Response(200, html=html))
         found = collect_links(

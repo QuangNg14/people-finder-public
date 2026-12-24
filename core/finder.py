@@ -13,21 +13,14 @@ from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from core.ask import (
-    ClaudeError,
-    check_evidence,
-    names_person,
-    parse_description,
-    scrub,
-    web_content,
-    web_people,
-)
+from core.ask import ClaudeError, parse_description, web_content, web_people
 from core.content import ContentRequest, fetch_content
 from core.engine import run_sources
-from core.links import Page, collect_links, fetch_page, profile_link
+from core.evidence import Page, check_evidence, is_about, same_person, scrub
+from core.links import collect_links, fetch_page, on_host, page_key, profile_link
 from core.models import Hit, SourceName, SourceQuery
-from core.people import Criteria, Person, find_people, web_queries
-from core.resolve import canonical_url, fold, name_in_text, names_match, personal_domain
+from core.people import Criteria, PeopleResult, Person, find_people, web_queries
+from core.resolve import fold, name_in_text, names_match, personal_domain
 from core.sources import SOURCES
 
 log = logging.getLogger("people_finder.finder")
@@ -50,7 +43,46 @@ NAME_SOURCES = (
 KINDS = {"episode": "podcast", "article": "news", "publication": "paper", "repo": "code",
          "release": "code"}  # fmt: skip
 
+# Links here are a phone number or an inbox, whatever they are listed as.
+CONTACT_HOSTS = ("zalo.me", "wa.me", "whatsapp.com", "t.me", "m.me", "viber.com")
+SOURCE_NAMES = {
+    SourceName.ORCID: "ORCID", SourceName.OPENALEX: "OpenAlex", SourceName.GITHUB: "GitHub",
+    SourceName.EXA: "Exa", SourceName.ITUNES: "Apple Podcasts",
+    SourceName.PODCAST_INDEX: "Podcast Index", SourceName.YOUTUBE: "YouTube",
+    SourceName.TINYFISH_NEWS: "TinyFish news",
+}  # fmt: skip
+
 Progress = Callable[[str], None]
+
+
+def _website(url: str) -> str:
+    """A personal site as a plain web link, or nothing."""
+    web = url.startswith(("https://", "http://")) and not on_host(url, CONTACT_HOSTS)
+    return url if web and personal_domain(url) else ""
+
+
+def _name_key(name: str) -> str:
+    return fold(name) or name.casefold().strip()  # some scripts have no plain spelling
+
+
+def _coverage(failed: Iterable[str], unkeyed: Iterable[str]) -> list[str]:
+    """What was not searched, so a short result never looks like a complete one (D18)."""
+    notes = []
+    if names := sorted(set(failed)):
+        notes.append(f"No answer from {', '.join(names)}, so some results may be missing.")
+    if names := sorted(set(unkeyed)):
+        notes.append(f"Not searched, no key set: {', '.join(names)}.")
+    return notes
+
+
+def _registry_notes(found: PeopleResult) -> list[str]:
+    silent = [x for x in found.steps if x.found is None and not x.read and x.note]
+    unkeyed = [x for x in silent if x.note.startswith("missing_key")]
+    failed = [x for x in silent if not x.note.startswith(("missing_key", "empty", "skipped"))]
+    return _coverage(
+        (SOURCE_NAMES.get(x.source, x.source) for x in failed),
+        (SOURCE_NAMES.get(x.source, x.source) for x in unkeyed),
+    )
 
 
 def _pages(urls: Iterable[str]) -> dict[str, Page | None]:
@@ -72,7 +104,9 @@ def _person(name: str, traits: list[dict[str, Any]], **over: Any) -> dict[str, A
     met = [t for t in traits if t["status"] == "met"]
     return {
         "name": name,
+        "aliases": [],
         "headline": "",
+        "organization": "",
         "note": "",
         "location": "",
         "website": "",
@@ -98,27 +132,38 @@ def _from_web(
         if t["status"] == "unknown" or url not in pages or not 0 <= at < len(labels):
             continue
         check = check_evidence(name, t["quote"], pages[url], raw["aliases"])
-        if check != "absent":
-            traits[at] = {
-                "label": labels[at],
-                "status": t["status"],
-                "evidence": scrub(t["quote"]),
-                "source_url": url,
-                "check": check,
-            }
+        claim = {
+            "label": labels[at],
+            "status": t["status"],
+            "evidence": scrub(t["quote"]),
+            "source_url": url,
+            "check": check,
+        }
+        # A trait can come back twice, and the better supported answer stays.
+        if check != "absent" and (
+            traits[at]["check"] is None or (check == "checked" and traits[at]["check"] == "open")
+        ):
+            traits[at] = claim
     if not name or all(t["status"] == "unknown" for t in traits):
         return None
-    # A GitHub profile that carries both the name and the quote is theirs, and so is what it lists.
+    # A GitHub profile under their name that carries the quote is theirs, and so is what it lists.
     proven = {str(t["source_url"]) for t in traits if t["check"] == "checked"}
-    github = {u: u for u in proven if (x := profile_link(u)) and x.platform == "github"}
+    github = {
+        u: u
+        for u in proven
+        if (x := profile_link(u)) and x.platform == "github"
+        if (page := pages[u]) and is_about(name, page)
+    }
     return _person(
         name,
         traits,
+        aliases=[scrub(a) for a in raw["aliases"]],
         headline=scrub(raw["headline"]),
+        organization=scrub(raw["organization"]),
         note=scrub(raw["note"]),
         listed=github,
         location=scrub(raw["location"]),
-        website=raw["website"] if personal_domain(raw["website"]) else "",
+        website=_website(raw["website"]),
         profiles=[u for u in raw["profiles"] if profile_link(u)],
     )
 
@@ -128,7 +173,7 @@ def _from_registry(p: Person) -> dict[str, Any]:
         {
             "label": m.criterion.capitalize(),
             "status": m.status,
-            "evidence": m.evidence,
+            "evidence": scrub(m.evidence),
             "source_url": m.source_url,
             "check": None if m.status == "unknown" else "record",
         }
@@ -136,11 +181,11 @@ def _from_registry(p: Person) -> dict[str, Any]:
     ]
     handles = p.entity.handles
     listed = {str(u): h.url for h in p.entity.hits for u in h.payload.get("links") or []}
-    website = next((u for u in listed if personal_domain(u) and not profile_link(u)), "")
+    website = next((u for u in listed if _website(u) and not profile_link(u)), "")
     return _person(
         p.entity.display_name,
         traits,
-        headline=next((h.snippet for h in p.entity.hits if h.snippet), ""),
+        headline=scrub(next((h.snippet for h in p.entity.hits if h.snippet), "")),
         website=website,
         listed=listed,
         identifiers={k: handles[k] for k in ("orcid", "openalex", "github") if k in handles},
@@ -209,9 +254,11 @@ def search(
     result: dict[str, Any] = {
         "description": description, "traits": labels, "people": [], "not_confirmed": 0,
         "notes": [], "web_searches": [],
-        "declined": parsed["decline_reason"] if parsed["decline"] else "",
+        "declined": "",
     }  # fmt: skip
     if parsed["decline"]:
+        reason = scrub(parsed["decline_reason"]).strip('"')
+        result["declined"] = reason or "This looks like a search for one private person or a minor."
         return result
     criteria = _criteria(parsed)
     result["web_searches"] = web_queries(criteria)[:1] if criteria else []
@@ -228,9 +275,10 @@ def search(
         if criteria is None or not (criteria.schools or criteria.degree or criteria.employers):
             return []
         found = find_people(criteria, limit=MAX_PEOPLE, max_records=MAX_REGISTRY_RECORDS)
+        result["notes"] += _registry_notes(found)
         return [_from_registry(p) for p in found.people]
 
-    progress("Searching the web, usually one to three minutes")
+    progress("Searching the web, usually two to four minutes")
     with ThreadPoolExecutor(max_workers=2) as pool:
         web_job, registry_job = pool.submit(from_web), pool.submit(from_registry)
         web: list[dict[str, Any]] = []
@@ -240,8 +288,8 @@ def search(
             result["notes"].append(str(exc))
         registry = registry_job.result()
 
-    skip = {fold(n) for n in exclude}
-    people = [p for p in _combine(web, registry) if fold(p["name"]) not in skip]
+    skip = {_name_key(n) for n in exclude}
+    people = [p for p in _combine(web, registry) if _name_key(p["name"]) not in skip]
     people.sort(key=lambda p: (-p["score"], p["name"]))
     people = people[:MAX_PEOPLE]
     progress(f"Collecting the accounts {len(people)} people list")
@@ -257,14 +305,14 @@ def _hit_item(h: Hit, check: str) -> dict[str, Any]:
     where = p.get("show") or p.get("venue") or p.get("publisher") or p.get("domain") or ""
     return {
         "kind": KINDS.get(h.kind, h.kind),
-        "title": f"{h.title} ({where})" if where else h.title,
+        "title": scrub(f"{h.title} ({where})" if where else h.title),
         "url": h.url,
         "date": str(p.get("published") or "")[:10],
         "check": check,
     }
 
 
-def _identified(person: dict[str, Any]) -> list[dict[str, Any]]:
+def _identified(person: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
     """Papers and code fetched by the person's own identifiers, never by name."""
     ids = person.get("identifiers") or {}
     own = (x for x in person.get("links") or [] if x["basis"] == "own")
@@ -275,29 +323,39 @@ def _identified(person: dict[str, Any]) -> list[dict[str, Any]]:
     if not openalex and ids.get("orcid"):
         author = SOURCES[SourceName.OPENALEX].fetch(f"orcid:{ids['orcid']}")
         openalex = author.payload.get("openalex_id") if author else None
-    request = ContentRequest(openalex=openalex, github=github)
-    return [_hit_item(h, "record") for o in fetch_content(request) for h in o.hits]
+    outcomes = fetch_content(ContentRequest(openalex=openalex, github=github))
+    failed = [o.label for o in outcomes if not o.status.startswith(("ok", "empty"))]
+    return [_hit_item(h, "record") for o in outcomes for h in o.hits], _coverage(failed, [])
 
 
-def _by_name(name: str) -> list[dict[str, Any]]:
+def _by_name(name: str) -> tuple[list[dict[str, Any]], list[str]]:
     outcomes = run_sources(NAME_SOURCES, SourceQuery(person=name, description=None, limit=10))
     hits = [h for o in outcomes for h in o.hits if h.kind != "profile"]
-    return [_hit_item(h, "open") for h in hits if name_in_text(name, f"{h.title} {h.snippet}")]
+    notes = _coverage(
+        [SOURCE_NAMES.get(o.source, o.source) for o in outcomes if o.status == "error"],
+        [SOURCE_NAMES.get(o.source, o.source) for o in outcomes if o.status == "missing_key"],
+    )
+    named = [h for h in hits if name_in_text(name, f"{h.title} {h.snippet}")]
+    return [_hit_item(h, "open") for h in named], notes
 
 
 def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict[str, Any]:
     """What one person published, plus any further accounts, newest first."""
-    name, website = str(person["name"]), str(person.get("website") or "")
+    name, website = str(person["name"]), _website(str(person.get("website") or ""))
+    aliases = [str(a) for a in person.get("aliases") or []]
+    org = str(person.get("organization") or "")
     notes: list[str] = []
 
     def from_web() -> tuple[list[dict[str, Any]], str, list[str]]:
-        found = web_content(name, str(person.get("headline") or ""), website)
+        found = web_content(name, str(person.get("headline") or ""), website, aliases)
         pages = _pages(i["url"] for i in found["items"])
-        items = [
-            i | {"title": scrub(i["title"]), "check": check}
-            for i in found["items"]
-            if i["url"] in pages and (check := names_person(name, pages[i["url"]])) != "absent"
-        ]
+        site, items = personal_domain(website), []
+        for i in found["items"]:
+            if i["url"] not in pages:
+                continue
+            check = same_person(name, pages[i["url"]], site=site, org=org, aliases=aliases)
+            if check != "absent":
+                items.append(i | {"title": scrub(i["title"]), "check": check})
         return items, found["website"], found["profiles"]
 
     progress("Looking for talks, podcasts, videos, and articles")
@@ -311,13 +369,16 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
             profiles += more
         except ClaudeError as exc:
             notes.append(str(exc))
-        items += own_job.result() + name_job.result()
+        for more_items, more_notes in (own_job.result(), name_job.result()):
+            items += more_items
+            notes += more_notes
 
     unique: dict[str, dict[str, Any]] = {}
     for item in items:
-        unique.setdefault(canonical_url(item["url"]), item)
+        if key := page_key(item["url"]):
+            unique.setdefault(key, item)
     progress("Collecting their accounts")
-    website = website or (found_site if personal_domain(found_site) else "")
+    website = website or _website(found_site)
     listed = dict(person.get("listed") or {})
     links = _links({"name": name, "website": website, "profiles": profiles, "listed": listed})
     ordered = sorted(unique.values(), key=lambda i: str(i["date"]), reverse=True)

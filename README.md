@@ -62,13 +62,14 @@ claim carries `source_url`; `footer` names every source that was unavailable or 
 `serve` opens a page for this computer only. Describe people in English or Vietnamese and each match
 becomes a card: the quote and link behind every trait, their public accounts, their talks, podcasts,
 videos, articles, papers and code on request, and a search for similar people. It needs the `claude`
-command, signed in; searches use that plan and take one to three minutes. Results stay in the browser
+command, signed in; searches use that plan and take two to four minutes. Results stay in the browser
 tab and are never saved.
 
 - "Quote found" means this tool read the page and found those words about that person. Whether the
   words prove the trait is for you to judge, so both are shown.
-- Accounts are grouped by how they were found: listed by the person, linked on their site, or found
-  by a search. Only the first group is certain.
+- Accounts are grouped by how they were found: listed by the person, linked on a site that may belong
+  to someone else, or found by a search. The first group is the safest; check the others.
+- News and other content say "Check it is them" unless the page also names their site or organization.
 - LinkedIn, Facebook, Instagram, Threads, X and TikTok are never opened or automated (D24). Each card
   links to a search for the name that you run in your own signed-in browser.
 

@@ -67,6 +67,10 @@ class Jobs:
         self._pool.submit(run)
         return job_id
 
+    def close(self) -> None:
+        """Drop searches that have not started, and wait for the running ones."""
+        self._pool.shutdown(cancel_futures=True)
+
     def get(self, job_id: str) -> dict[str, Any] | None:
         with self._lock:
             job = self._jobs.get(job_id)
@@ -117,7 +121,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, status: int, value: dict[str, Any]) -> None:
-        self._send(status, json.dumps(value, ensure_ascii=False).encode("utf-8"))
+        self._send(status, json.dumps(value).encode("ascii"))
 
     def _from_this_computer(self) -> bool:
         """Any website can send requests to localhost, so only this page's own are answered."""
@@ -159,7 +163,12 @@ def make_server(port: int = PORT) -> ThreadingHTTPServer:
     class Bound(Handler):
         jobs = Jobs()
 
-    httpd = ThreadingHTTPServer((HOST, port), Bound)
+    class Server(ThreadingHTTPServer):
+        def server_close(self) -> None:
+            super().server_close()
+            Bound.jobs.close()
+
+    httpd = Server((HOST, port), Bound)
     bound = httpd.server_address[1]
     Bound.allowed = frozenset({f"{HOST}:{bound}", f"localhost:{bound}"})
     return httpd
