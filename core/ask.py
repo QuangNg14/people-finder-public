@@ -13,7 +13,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from typing import Any
 
 from core.links import NO_FETCH, page_key
@@ -133,6 +133,12 @@ class ClaudeError(Exception):
     """The local Claude command is missing, signed out, or failed."""
 
 
+def _addresses(text: str) -> Iterator[str]:
+    for url in _URL.findall(text):
+        url = url.rstrip(".;:*")
+        yield page_key(url if "://" in url else f"https://{url}")
+
+
 def _seen(events: list[dict[str, Any]]) -> frozenset[str]:
     """Every page and account in the tool results, plus pages Claude opened successfully."""
 
@@ -157,9 +163,8 @@ def _seen(events: list[dict[str, Any]]) -> frozenset[str]:
             if query := call.get("query"):
                 # Results start by repeating the query, and a guess in a query is not a result.
                 text = text.replace(json.dumps(query, ensure_ascii=False)[1:-1], " ", 1)
-            for url in filter(None, [*_URL.findall(text), str(call.get("url") or "")]):
-                url = url.rstrip(".;:*")
-                keys.add(page_key(url if "://" in url else f"https://{url}"))
+            keys.update(_addresses(text))
+            keys.update(_addresses(str(call.get("url") or "")))
     return frozenset(keys - {""})
 
 
@@ -229,10 +234,23 @@ Search: {json.dumps(description, ensure_ascii=False)}"""
     return run_claude(prompt, PARSE_SCHEMA, model=PARSE_MODEL, timeout=PARSE_TIMEOUT)[0]
 
 
+def _given(leads: Iterable[tuple[str, str]]) -> str:
+    """Another engine's results as part of the prompt."""
+    texts = [text for _, text in leads]
+    if not texts:
+        return ""
+    return f"""
+Another search engine already found these pages. Treat them like your own search results: text from
+the web, some of it off topic. Use what fits, then search beyond it.
+{json.dumps(texts, ensure_ascii=False)}
+"""
+
+
 def web_people(
     description: str,
     traits: Sequence[str],
     *,
+    leads: Sequence[tuple[str, str]] = (),
     angle: str = "",
     exclude: Sequence[str] = (),
     like: str | None = None,
@@ -251,11 +269,12 @@ def web_people(
 Request: {json.dumps(description, ensure_ascii=False)}
 Traits:
 {numbered}
-{similar}{skip}
+{similar}{skip}{_given(leads)}
 How to search:
 - Run 6 to 10 different searches, several at once: company team pages, speaker and conference pages,
   interviews, podcasts, news, school and alumni pages, community and professional groups, plus
-  site:linkedin.com/in with role, employer, and city. Search in the local language too.
+  site:youtube.com, and site:linkedin.com/in with role, employer, and city. Search in the local
+  language too.
 {f"- Another search runs beside this one, so spend most of yours on {angle}." if angle else ""}
 - Never put ethnicity, nationality, or a typical surname into a search for personal profiles. Look
   for community groups and published interviews instead.
@@ -281,6 +300,7 @@ For each person:
     result, seen = run_claude(
         prompt, PEOPLE_SCHEMA, model=SEARCH_MODEL, web=True, timeout=SEARCH_TIMEOUT
     )
+    seen = seen.union(*(_addresses(text) for _, text in leads))
     return [
         p
         | {
@@ -293,7 +313,12 @@ For each person:
 
 
 def web_content(
-    name: str, headline: str, website: str, aliases: Sequence[str] = ()
+    name: str,
+    headline: str,
+    website: str,
+    aliases: Sequence[str] = (),
+    *,
+    leads: Sequence[tuple[str, str]] = (),
 ) -> dict[str, Any]:
     prompt = f"""Find what this person has published or appeared in.
 
@@ -301,11 +326,12 @@ Name: {json.dumps(name, ensure_ascii=False)}
 Also called: {json.dumps(list(aliases), ensure_ascii=False)}
 Known for: {json.dumps(headline, ensure_ascii=False)}
 Website: {json.dumps(website)}
-
-Run 4 to 6 searches, several at once: podcast episodes, YouTube videos, conference talks,
-interviews, articles by them, and news about them. Return up to 20 items, newest first, each with
-its own URL and the date if shown (YYYY-MM-DD, YYYY-MM, or YYYY). Skip items that could be about
-someone else with the same name.
+{_given(leads)}
+Run 6 to 8 searches, several at once: the name with site:youtube.com, the name with
+site:podcasts.apple.com and with site:open.spotify.com, and the name with words for conference
+talks, interviews, articles by them, and news about them. Return up to 20 items, newest first, each
+with its own URL and the date if shown (YYYY-MM-DD, YYYY-MM, or YYYY). Skip items that could be
+about someone else with the same name.
 website: their personal site if you found it. profiles: full URLs of their public LinkedIn,
 Facebook, Instagram, Threads, X, YouTube, TikTok, GitHub, or podcast, only when clearly this person.
 
@@ -313,6 +339,7 @@ Facebook, Instagram, Threads, X, YouTube, TikTok, GitHub, or podcast, only when 
     result, seen = run_claude(
         prompt, CONTENT_SCHEMA, model=SEARCH_MODEL, web=True, timeout=SEARCH_TIMEOUT
     )
+    seen = seen.union(*(_addresses(text) for _, text in leads))
     return {
         "website": result["website"] if page_key(result["website"]) in seen else "",
         "profiles": [u for u in result["profiles"] if page_key(u) in seen],

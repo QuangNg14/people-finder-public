@@ -2,13 +2,45 @@
 
 from __future__ import annotations
 
+import re
+from xml.etree import ElementTree
+
 from core.cache import TTL_PROFILE
+from core.http import SourceError, get_client
 from core.models import Hit, SourceName, SourceQuery
 from core.sources.base import BaseSource, make_hit, register
 
 API = "https://www.googleapis.com/youtube/v3/search"
 CHANNELS_API = "https://www.googleapis.com/youtube/v3/channels"
 PLAYLIST_ITEMS_API = "https://www.googleapis.com/youtube/v3/playlistItems"
+FEED = "https://www.youtube.com/feeds/videos.xml"
+_FEED_LINK = re.compile(r"feeds/videos\.xml\?channel_id=(UC[\w-]{22})")
+_CHANNEL = re.compile(r"/channel/(UC[\w-]{22})")
+_ATOM = {"a": "http://www.w3.org/2005/Atom"}
+
+
+def channel_videos(channel_url: str, limit: int = 10) -> list[Hit]:
+    """Newest uploads from the channel's public feed, which needs no key and lists 15. May raise."""
+    name, client = SourceName.YOUTUBE, get_client()
+    found = _CHANNEL.search(channel_url)
+    if found is None:
+        page = client.get(name, channel_url, ttl=0).body.decode("utf-8", errors="replace")
+        found = _FEED_LINK.search(page)
+    if found is None:
+        raise SourceError(name, "the channel page names no feed")
+    try:
+        feed = ElementTree.fromstring(client.get(name, FEED, params={"channel_id": found[1]}).body)
+    except ElementTree.ParseError:
+        raise SourceError(name, "the channel feed could not be read") from None
+    hits = []
+    for entry in feed.findall("a:entry", _ATOM)[:limit]:
+        link = entry.find("a:link", _ATOM)
+        if link is not None and (url := link.get("href")):
+            title = entry.findtext("a:title", "", _ATOM)
+            published = entry.findtext("a:published", "", _ATOM)
+            payload: dict[str, object] = {"published": published}
+            hits.append(make_hit(name, "video", url, title, "", payload, channel_url))
+    return hits
 
 
 @register

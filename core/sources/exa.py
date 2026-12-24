@@ -5,13 +5,41 @@
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Any
 
 from core.cache import TTL_PROFILE, TTL_SEARCH
+from core.config import env
+from core.http import SourceError, get_client
 from core.models import Hit, SourceName, SourceQuery
 from core.sources.base import BaseSource, make_hit, register
 
 API = "https://api.exa.ai/search"
+FREE_API = "https://mcp.exa.ai/mcp"
+_ENTRY = re.compile(r"\n\n---\n\n(?=Title: )")
+_ENTRY_URL = re.compile(r"^URL: (\S+)", re.MULTILINE)
+
+
+def free_search(query: str, limit: int = 8) -> list[tuple[str, str]]:
+    """Address and text of each result from Exa's free endpoint. Raises when it is busy."""
+    name, key = SourceName.EXA, env("EXA_API_KEY")
+    call = {"name": "web_search_exa", "arguments": {"query": query, "numResults": limit}}
+    answer = get_client().post(
+        name,
+        FREE_API,
+        json_body={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call},
+        headers={"Accept": "application/json, text/event-stream"}
+        | ({"x-api-key": key} if key else {}),
+        ttl=0,
+    )
+    lines = answer.body.decode("utf-8", errors="replace").splitlines()
+    data = next((x.removeprefix("data:") for x in lines if x.startswith("data:")), "{}")
+    result = json.loads(data).get("result") or {}
+    text = "\n".join(c.get("text", "") for c in result.get("content") or [])
+    if result.get("isError") or not text:
+        raise SourceError(name, "the free search gave no answer")
+    return [(url[1], entry) for entry in _ENTRY.split(text) if (url := _ENTRY_URL.search(entry))]
 
 
 def _role(entry: dict[str, Any]) -> str:

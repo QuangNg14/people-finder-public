@@ -3,14 +3,16 @@ from __future__ import annotations
 from datetime import date
 
 import httpx
+import pytest
 import respx
 
+from core.http import SourceError
 from core.models import SourceName
 from core.sources import SOURCES
 from core.sources.github import GitHub
 from core.sources.openalex import OpenAlex
 from core.sources.semantic_scholar import SemanticScholar
-from core.sources.youtube import YouTube
+from core.sources.youtube import YouTube, channel_videos
 from tests.conftest import load
 
 
@@ -87,3 +89,41 @@ def test_youtube_channel_without_uploads_returns_empty(all_keys: None) -> None:
         return_value=httpx.Response(200, json={"items": []})
     )
     assert _src(SourceName.YOUTUBE, YouTube).channel_uploads("UCnone") == []
+
+
+FEED_XML = """<?xml version="1.0"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns="http://www.w3.org/2005/Atom">
+ <title>Lan Example</title>
+ <entry><yt:videoId>vid1</yt:videoId><title>Shipping &amp; tools</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=vid1"/>
+  <published>2026-05-02T10:00:00+00:00</published></entry>
+ <entry><yt:videoId>vid2</yt:videoId><title>Older</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=vid2"/>
+  <published>2025-01-09T10:00:00+00:00</published></entry>
+</feed>"""
+CHANNEL = "UC" + "x" * 22
+
+
+@respx.mock
+def test_a_channels_videos_need_no_key() -> None:
+    page = f'<link rel="alternate" href="https://www.youtube.com/feeds/videos.xml?channel_id={CHANNEL}">'
+    respx.get("https://www.youtube.com/@lanexample").mock(
+        return_value=httpx.Response(200, text=page)
+    )
+    feed = respx.get("https://www.youtube.com/feeds/videos.xml", params={"channel_id": CHANNEL})
+    feed.mock(return_value=httpx.Response(200, text=FEED_XML))
+    hits = channel_videos("https://www.youtube.com/@lanexample", 1)
+    assert [(h.kind, h.title, h.url) for h in hits] == [
+        ("video", "Shipping & tools", "https://www.youtube.com/watch?v=vid1")
+    ]
+    assert hits[0].payload["published"].startswith("2026-05-02")
+    assert channel_videos(f"https://www.youtube.com/channel/{CHANNEL}")[1].title == "Older"
+
+
+@respx.mock
+def test_a_channel_page_without_a_feed_is_a_failure() -> None:
+    respx.get("https://www.youtube.com/@gone").mock(
+        return_value=httpx.Response(200, text="consent")
+    )
+    with pytest.raises(SourceError):
+        channel_videos("https://www.youtube.com/@gone")

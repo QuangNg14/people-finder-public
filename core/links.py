@@ -65,7 +65,7 @@ _PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
         ("threads.com", "threads", rf"/@{_SLUG}"),
         ("twitter.com", "x", rf"/{_SLUG}"),
         ("x.com", "x", rf"/{_SLUG}"),
-        ("youtube.com", "youtube", rf"/(?:@|channel/|c/|user/){_SLUG}"),
+        ("youtube.com", "youtube", rf"/(?:@|channel/|c/|user/)?{_SLUG}"),
         ("tiktok.com", "tiktok", rf"/@{_SLUG}"),
         ("bsky.app", "bluesky", rf"/profile/{_SLUG}"),
         ("github.com", "github", rf"/{_SLUG}"),
@@ -75,11 +75,13 @@ _PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
 )
 _NOT_ACCOUNTS = frozenset(
     {
-        "about", "accounts", "business", "dialog", "events", "explore", "features", "gaming",
-        "groups", "hashtag", "help", "home", "i", "intent", "legal", "login", "marketplace",
-        "messages", "orgs", "p", "pages", "people", "photo", "plugins", "policies", "pricing",
-        "privacy", "reel", "reels", "search", "settings", "share", "sharer", "sharer.php",
-        "signup", "sponsors", "stories", "terms", "topics", "tr", "tv", "watch",
+        "about", "account", "accounts", "ads", "business", "c", "channel", "creators", "dialog",
+        "embed", "events", "explore", "features", "feed", "gaming", "groups", "hashtag", "help",
+        "home", "i", "iframe_api", "intent", "legal", "live", "login", "marketplace", "messages",
+        "oembed", "orgs", "p", "pages", "people", "photo", "playlist", "plugins", "podcasts",
+        "policies", "premium", "pricing", "privacy", "redirect", "reel", "reels", "results",
+        "search", "settings", "share", "sharer", "sharer.php", "shorts", "signup", "sponsors",
+        "stories", "terms", "topics", "tr", "trending", "tv", "user", "watch",
     }
 )  # fmt: skip
 

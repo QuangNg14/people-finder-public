@@ -27,6 +27,7 @@ from core.evidence import (
     same_person,
     scrub,
 )
+from core.http import SourceError
 from core.links import (
     Link,
     collect_links,
@@ -41,6 +42,8 @@ from core.models import Hit, SourceName, SourceQuery
 from core.people import Criteria, PeopleResult, Person, find_people, web_queries
 from core.resolve import fold, name_in_text, names_match, org_named, personal_domain
 from core.sources import SOURCES
+from core.sources.exa import free_search
+from core.sources.youtube import channel_videos
 
 log = logging.getLogger("people_finder.finder")
 
@@ -105,13 +108,23 @@ def _coverage(failed: Iterable[str], unkeyed: Iterable[str]) -> list[str]:
     if names := sorted(set(failed)):
         notes.append(f"No answer from {', '.join(names)}, so some results may be missing.")
     if names := sorted(set(unkeyed)):
-        notes.append(f"Not searched, no key set: {', '.join(names)}.")
+        notes.append(f"Searched through the web only, no key set: {', '.join(names)}.")
     return notes
+
+
+def _leads(query: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """What Exa's free search finds, and a note when it did not answer."""
+    try:
+        return free_search(query), []
+    except (SourceError, ValueError) as exc:
+        log.info("no leads: %s", exc)
+        return [], _coverage([SOURCE_NAMES[SourceName.EXA]], [])
 
 
 def _registry_notes(found: PeopleResult) -> list[str]:
     silent = [x for x in found.steps if x.found is None and not x.read and x.note]
-    unkeyed = [x for x in silent if x.note.startswith("missing_key")]
+    # Exa is asked without a key as well, and `_leads` says when that did not work.
+    unkeyed = [x for x in silent if x.note.startswith("missing_key") and x.source != SourceName.EXA]
     failed = [x for x in silent if not x.note.startswith(("missing_key", "empty", "skipped"))]
     failed += [x for x in found.steps if " failed (" in x.note]
     return _coverage(
@@ -429,14 +442,26 @@ def search(
         result["declined"] = reason
         return result
     criteria = _criteria(parsed)
-    result["web_searches"] = web_queries(criteria)[:1] if criteria else []
+    profiles = web_queries(criteria)[:1] if criteria else []
+    result["web_searches"] = profiles
+
+    def leads() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        # Profiles are searched without the background asked for, which would only match names.
+        queries = [description, *(f"category:people {q}" for q in profiles)]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            answers = list(pool.map(_leads, [" ".join(filter(None, (q, like))) for q in queries]))
+        result["notes"] += dict.fromkeys(note for _, notes in answers for note in notes)
+        pages = [x for x in answers[0][0] if profile_link(x[0]) is None]
+        return pages, [x for found, _ in answers[1:] for x in found]
 
     def from_web() -> tuple[list[dict[str, Any]], int]:
+        given = leads()
         with ThreadPoolExecutor(max_workers=len(ANGLES)) as pool:
             jobs = [
-                pool.submit(web_people, description, labels, angle=a, exclude=exclude, like=like)
-                for a in ANGLES
-            ]
+                pool.submit(web_people, description, labels, angle=angle, exclude=exclude,
+                            like=like, leads=found)
+                for angle, found in zip(ANGLES, given, strict=True)
+            ]  # fmt: skip
         errors = [_reason(e) for job in jobs if (e := job.exception())]
         if len(errors) == len(jobs):
             raise ClaudeError(errors[0])
@@ -538,7 +563,10 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
     notes: list[str] = []
 
     def from_web() -> tuple[list[dict[str, Any]], str, list[str]]:
-        found = web_content(name, str(person.get("headline") or ""), website, aliases)
+        headline = str(person.get("headline") or "")
+        leads, busy = _leads(f"{name}, {headline}: podcast, interview, talk, video, or article")
+        notes.extend(busy)
+        found = web_content(name, headline, website, aliases, leads=leads)
         pages = _pages(i["url"] for i in found["items"])
         items = []
         for i in found["items"]:
@@ -564,10 +592,6 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
             items += more_items
             notes += more_notes
 
-    unique: dict[str, dict[str, Any]] = {}
-    for item in items:
-        if key := page_key(item["url"]):
-            unique.setdefault(key, item)
     progress("Collecting their accounts")
     website = website or own_website(found_site)
     listed = dict(person.get("listed") or {})
@@ -576,5 +600,19 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
         {"name": name, "website": website, "profiles": profiles, "listed": listed,
          "linked": linked, "spellings": person.get("spellings") or []}
     )  # fmt: skip
+    for channel in (x for x in links if x["platform"] == "youtube"):
+        own = channel["basis"] == "own"
+        try:
+            videos = [
+                _hit_item(h, "record" if own else "open") for h in channel_videos(channel["url"])
+            ]
+        except SourceError:
+            notes += _coverage([SOURCE_NAMES[SourceName.YOUTUBE]], [])
+            continue
+        items = [*videos, *items] if own else [*items, *videos]
+    unique: dict[str, dict[str, Any]] = {}
+    for item in items:
+        if key := page_key(item["url"]):
+            unique.setdefault(key, item)
     ordered = sorted(unique.values(), key=lambda i: str(i["date"]), reverse=True)
     return {"name": name, "website": website, "links": links, "items": ordered, "notes": notes}

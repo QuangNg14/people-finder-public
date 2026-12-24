@@ -9,12 +9,14 @@ import pytest
 from core import finder
 from core.ask import ClaudeError
 from core.evidence import Page
+from core.http import SourceError
 from core.links import Link
+from core.models import Hit
 from core.models import SourceName as S
 from core.people import Criteria, PeopleResult, SearchStep, judge
 from core.resolve import resolve_identity
 from core.sources import SOURCES
-from core.sources.base import SourceOutcome
+from core.sources.base import SourceOutcome, make_hit
 from tests.helpers import hit
 
 FILLER = "Nothing to see in this sentence, it only makes the page long enough. " * 5
@@ -54,7 +56,8 @@ def _candidate(name: str, *quotes: str, url: str = TEAM, **over: Any) -> dict[st
 def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """What Claude, the web pages, and the registries will answer."""
     w: dict[str, Any] = {"parsed": dict(PARSED), "people": [], "more": [], "pages": {},
-                         "registry": [], "asked": [], "criteria": [], "steps": []}  # fmt: skip
+                         "registry": [], "asked": [], "criteria": [], "steps": [], "leads": [],
+                         "free": []}  # fmt: skip
 
     def web(description: str, traits: list[str], **kw: Any) -> list[dict[str, Any]]:
         w["asked"].append((description, traits, kw))
@@ -68,6 +71,13 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         people = [judge(e, criteria) for e in resolve_identity(w["registry"])]
         return PeopleResult(criteria, people, w["steps"], not_shown=0)
 
+    def free(query: str) -> list[tuple[str, str]]:
+        w["free"].append(query)
+        if isinstance(w["leads"], Exception):
+            raise w["leads"]
+        return list(w["leads"])
+
+    monkeypatch.setattr(finder, "free_search", free)
     monkeypatch.setattr(finder, "parse_description", lambda _: w["parsed"])
     monkeypatch.setattr(finder, "web_people", web)
     monkeypatch.setattr(finder, "find_people", registry)
@@ -248,8 +258,30 @@ def test_a_source_that_failed_is_named(world: dict[str, Any]) -> None:
     notes = finder.search("x")["notes"]
     assert notes == [
         "No answer from ORCID, so some results may be missing.",
-        "Not searched, no key set: Exa.",
     ]
+
+
+def test_profiles_are_never_searched_by_nationality(world: dict[str, Any]) -> None:
+    lan, team = "https://www.linkedin.com/in/lan-example", "https://example.org/team"
+    world["parsed"] |= {"backgrounds": ["Vietnamese"], "keywords": ["product manager"],
+                        "locations": ["Singapore"]}  # fmt: skip
+    world["leads"] = [(lan, "Lan"), (team, "Team")]
+    finder.search("Vietnamese product managers in Singapore")
+    assert sorted(world["free"]) == [
+        "Vietnamese product managers in Singapore",
+        "category:people based in Singapore, product manager",
+    ]
+    given = {kw["angle"]: [url for url, _ in kw["leads"]] for _, _, kw in world["asked"]}
+    assert given == {finder.ANGLES[0]: [team], finder.ANGLES[1]: [lan, team]}
+
+
+def test_a_busy_free_search_is_mentioned_once_and_loses_nothing_else(world: dict[str, Any]) -> None:
+    world["leads"] = SourceError("exa", "busy")
+    world["people"] = [_candidate("Lan Example", "co-founder of Example Tools")]
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
+    r = finder.search("developer tool founders in Vietnam")
+    assert len(r["people"]) == 1
+    assert r["notes"] == ["No answer from Exa, so some results may be missing."]
 
 
 def test_names_in_other_scripts_are_not_all_the_same(world: dict[str, Any]) -> None:
@@ -494,7 +526,7 @@ def test_accounts_are_looked_up_under_every_spelling(
     world["pages"][TEAM] = _team("Nguyen Lan is co-founder of Example Tools.")
     (p,) = finder.search("x")["people"]
     assert [(x["handle"], x["basis"]) for x in p["links"]] == [("nlan", "own")]
-    monkeypatch.setattr(finder, "web_content", lambda *_: {"items": [], "website": "",
+    monkeypatch.setattr(finder, "web_content", lambda *_, **__: {"items": [], "website": "",
                                                            "profiles": []})  # fmt: skip
     monkeypatch.setattr(finder, "_identified", lambda _: ([], []))
     monkeypatch.setattr(finder, "_by_name", lambda _: ([], []))
@@ -612,7 +644,7 @@ def test_profile_content_must_name_the_person(
     monkeypatch.setattr(
         finder,
         "web_content",
-        lambda *_: {
+        lambda *_, **__: {
             "website": "",
             "profiles": ["https://www.linkedin.com/in/lan-example"],
             "items": [
@@ -656,7 +688,7 @@ def test_profile_content_must_name_the_person(
     assert r["links"][0]["platform"] == "linkedin"
     assert r["notes"] == [
         "No answer from Apple Podcasts, so some results may be missing.",
-        "Not searched, no key set: YouTube.",
+        "Searched through the web only, no key set: YouTube.",
     ]
 
 
@@ -666,7 +698,7 @@ def test_content_under_a_nickname_is_kept_to_check(
     url = "https://show.example/1"
     item = {"kind": "podcast", "title": "Episode 1", "url": url, "date": ""}
     monkeypatch.setattr(
-        finder, "web_content", lambda *_: {"website": "", "profiles": [], "items": [item]}
+        finder, "web_content", lambda *_, **__: {"website": "", "profiles": [], "items": [item]}
     )
     monkeypatch.setattr(finder, "run_sources", lambda *_: [])
     world["pages"] = {url: Page(url, "Show", f"Our guest runi. {FILLER}", "")}
@@ -675,11 +707,52 @@ def test_content_under_a_nickname_is_kept_to_check(
     assert kept["check"] == "open"
 
 
+@pytest.mark.parametrize("basis, title, check", [
+    ("own", "Shipping", "record"), ("search", "Found by search", "open"),
+])  # fmt: skip
+def test_the_latest_videos_come_from_their_channel(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch, basis: Any, title: str, check: str
+) -> None:
+    channel, talk = "https://www.youtube.com/@lanexample", "https://www.youtube.com/watch?v=talk"
+    other = "https://www.youtube.com/watch?v=other"
+    item = {"kind": "video", "title": "Found by search", "url": talk, "date": "2026-05-02"}
+    monkeypatch.setattr(
+        finder, "web_content", lambda *_, **__: {"website": "", "profiles": [], "items": [item]}
+    )
+    monkeypatch.setattr(finder, "run_sources", lambda *_: [])
+    found = [Link("youtube", channel, "lanexample", basis)]
+    monkeypatch.setattr(finder, "collect_links", lambda *_, **__: found)
+    day = {"published": "2026-05-02T10:00:00+00:00"}
+    hits = [make_hit(S.YOUTUBE, "video", u, "Shipping", "", dict(day), "") for u in (talk, other)]
+    monkeypatch.setattr(finder, "channel_videos", lambda _: hits)
+    r = finder.profile({"name": "Lan Example"})
+    assert [(i["title"], i["date"], i["check"]) for i in r["items"]] == [
+        (title, "2026-05-02", check), ("Shipping", "2026-05-02", check),
+    ]  # fmt: skip
+
+
+def test_a_channel_that_does_not_answer_is_mentioned(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def gone(_: str) -> list[Hit]:
+        raise SourceError("youtube", "HTTP 404")
+
+    nothing = {"website": "", "profiles": [], "items": []}
+    monkeypatch.setattr(finder, "web_content", lambda *_, **__: nothing)
+    monkeypatch.setattr(finder, "run_sources", lambda *_: [])
+    found = [Link("youtube", "https://www.youtube.com/@gone", "gone", "search")]
+    monkeypatch.setattr(finder, "collect_links", lambda *_, **__: found)
+    monkeypatch.setattr(finder, "channel_videos", gone)
+    assert finder.profile({"name": "Lan Example"})["notes"] == [
+        "No answer from YouTube, so some results may be missing."
+    ]
+
+
 def test_a_missing_openalex_record_is_mentioned(
     world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     nothing = {"website": "", "profiles": [], "items": []}
-    monkeypatch.setattr(finder, "web_content", lambda *_: nothing)
+    monkeypatch.setattr(finder, "web_content", lambda *_, **__: nothing)
     monkeypatch.setattr(finder, "run_sources", lambda *_: [])
     monkeypatch.setattr(SOURCES[S.OPENALEX], "fetch", lambda _: None)
     person = {"name": "Lan Example", "identifiers": {"orcid": "0000-0002-1825-0097"}}

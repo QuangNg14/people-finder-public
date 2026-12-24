@@ -134,6 +134,19 @@ def test_links_claude_never_saw_are_dropped(monkeypatch: pytest.MonkeyPatch) -> 
     assert found["website"] == ""
 
 
+def test_pages_from_the_other_search_engine_count_as_seen(monkeypatch: pytest.MonkeyPatch) -> None:
+    url = "https://www.linkedin.com/in/lan-example"
+    person = {"name": "Lan Example", "website": "", "profiles": [url], "traits": [_trait(url)]}
+    calls = _fake(monkeypatch, _stream(structured_output={"people": [person]}))
+    (found,) = web_people("x", ["Founder"], leads=[(url, f"URL: {url}\nFounder of Example Tools")])
+    assert found["profiles"] == [url] and found["traits"]
+    assert "Founder of Example Tools" in calls[0][1]["input"]
+    item = {"kind": "talk", "title": "T", "url": "https://conf.example/talk", "date": ""}
+    _fake(monkeypatch, _stream(structured_output={"website": "", "profiles": [], "items": [item]}))
+    leads = [(item["url"], f"URL: {item['url']}")]
+    assert web_content("Lan Example", "", "", leads=leads)["items"] == [item]
+
+
 def test_a_page_claude_opened_counts_as_seen_unless_it_failed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

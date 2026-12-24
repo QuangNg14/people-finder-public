@@ -191,7 +191,8 @@ class HttpClient:
             else:
                 if 200 <= resp.status_code < 300:
                     content = _without_contact_fields(resp.content)
-                    self.cache.put(key, source, content, resp.status_code, ttl)
+                    if ttl:  # 0 means read it and keep nothing
+                        self.cache.put(key, source, content, resp.status_code, ttl)
                     return HttpResult(resp.status_code, content, from_cache=False, stale=False)
                 last_status, last_error = resp.status_code, f"HTTP {resp.status_code}"
                 if resp.status_code == 429:
