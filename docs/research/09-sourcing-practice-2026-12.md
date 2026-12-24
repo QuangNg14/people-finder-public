@@ -6,7 +6,7 @@ Checked 2026-12-24. Most rankings come from vendors' own posts, so they are trea
 |---|---|---|
 | X-ray search (`site:linkedin.com/in` in a search engine) | The standard sourcing technique; results are thinner since LinkedIn cut what Google indexes in 2024 ([100hires](https://100hires.com/linkedin-xray-search.html)) | Yes, in Claude's searches and as a link on the page |
 | People search APIs (Exa, Juicebox, Lessie) | Lessie's own benchmark of 119 queries scores recruiting at Lessie 68.2, Juicebox 65.7, Exa 64.7, Claude Code 50.5 ([Lessie](https://lessie.ai/blog/ai-people-search-benchmark), [paper](https://huggingface.co/papers/2603.27476)) | Exa, through its free endpoint or a key |
-| [stickerdaniel/linkedin-mcp-server](https://github.com/stickerdaniel/linkedin-mcp-server) (4,600 stars) | Drives a signed-in LinkedIn session | No, D24; a Claude chat may read results pages in the owner's Chrome, D26 |
+| [stickerdaniel/linkedin-mcp-server](https://github.com/stickerdaniel/linkedin-mcp-server) (4,600 stars) | Drives a signed-in LinkedIn session | No, D24; a Claude chat reads Google's results in the owner's Chrome instead, D26 |
 | [Sherlock](https://github.com/sherlock-project/sherlock) (124,107), [Maigret](https://github.com/soxoj/maigret) (42,200) | Look for one username on many sites | No, D15 and D24 |
 | [GPT Researcher](https://github.com/assafelovic/gpt-researcher) (31,316) | Several searches at once, then a cited report | Same pattern, plus a check of every quote |
 | Contact finder extensions (Swordfish, RocketReach, Hunter) | Sell personal phones and emails | No, personal contact details are out of scope |

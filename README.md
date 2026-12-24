@@ -74,7 +74,7 @@ tab and are never saved.
   to someone else, or found by a search. The first group is the safest; check the others.
 - News and other content say "Check it is them" unless the page also names their site or organization.
 - This page never opens LinkedIn, Facebook, Instagram, Threads, X or TikTok (D24). Each card links to a
-  search for the name that you run in your own signed-in browser. The Claude chat below can do that for you.
+  search for the name that you run in your own signed-in browser.
 
 `people` judges each person trait by trait (`met`, `partial`, `mismatch`, `unknown`), links the page
 behind every verdict, and reports in `coverage` how many records exist, how many were read, and how
@@ -110,9 +110,10 @@ Vietnamese, and keep going: "show me what the first one published", "find more p
 "which of them have LinkedIn?". It uses two tools of the MCP server below: `search_people` runs two web
 searches at once, joins them, checks every quote and collects accounts; `person_content` gathers one
 person's content. When the [Claude in Chrome](https://claude.com/chrome) extension is connected, Claude
-also reads the name searches on LinkedIn, Facebook, Instagram, Threads, X and YouTube in your own signed-in
-Chrome, to tell which account is theirs. It only reads, but those sites do not allow automated use and could
-restrict your account (D26). Copy the folder to `~/.claude/skills/` to use it outside this repository. People
+also reads one Google results page per person in your own Chrome, to tell which LinkedIn, Facebook,
+Instagram, Threads and X account is theirs. It never opens LinkedIn, and opens a name search on Facebook,
+Threads or X only after you say yes for one person, because those sites restrict accounts that are
+automated (D26). Copy the folder to `~/.claude/skills/` to use it outside this repository. People
 found are remembered only while the session runs. It works where the server runs, so on this computer
 or through a remote session to it, not in a cloud session.
 
