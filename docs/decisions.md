@@ -356,6 +356,12 @@ and re-reads every cited page before saying a quote was found. Social accounts c
 own site, link page, GitHub or ORCID record. For anything else the page links to a name search that
 the user opens in their own browser. Findings behind this: `research/09-sourcing-practice-2026-12.md`.
 
+A quote is shown at one of three levels: it follows the person's name, it is on a page that names them
+but may be about someone else, or it could not be confirmed. The rules are word lists and page order,
+so they are sometimes wrong. `tests/test_layouts.py` scores them on ordinary pages in both directions:
+38 of 53 true facts confirmed, the other 15 shown as "On the page", and 3 of 14 hard false ones
+confirmed. Prefer keeping that balance over adding rules.
+
 **Because:** the owner depends on those accounts, and LinkedIn forbids software that
 scrapes or automates it, Meta's terms cover collection while signed in, and X bans scraping. A
 language model also invents plausible links: in the first trial it guessed one X address and

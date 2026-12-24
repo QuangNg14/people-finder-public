@@ -93,7 +93,7 @@ const link = (url, text) => /^https?:\/\//.test(url || '')
 
 const verdict = t => {
   const sure = t.check === 'checked' || t.check === 'record';
-  if (t.status === 'met') return sure ? ['s-yes', t.check === 'record' ? 'On record' : 'Quote found'] : ['s-ask', 'Open to check'];
+  if (t.status === 'met') return sure ? ['s-yes', t.check === 'record' ? 'On record' : 'Quote found'] : ['s-ask', t.check === 'page' ? 'On the page' : 'Open to check'];
   if (t.status === 'partial') return ['s-ask', 'Partly'];
   if (t.status === 'mismatch') return ['s-no', 'Elsewhere'];
   return ['s-none', 'Not found'];
@@ -170,7 +170,8 @@ const show = () => {
   const google = q => 'https://www.google.com/search?q=' + encodeURIComponent('site:linkedin.com/in ' + q);
   $('about').replaceChildren(
     el('p', {}, 'Looked for: ' + v.traits.join('; ')),
-    el('p', {}, `${v.people.length} ${v.people.length === 1 ? 'person' : 'people'}.${left} “Quote found” means the page names them and has those words; open it before you rely on it. This is never a complete list.`),
+    el('p', {}, `${v.people.length} ${v.people.length === 1 ? 'person' : 'people'}.${left} This is never a complete list.`),
+    v.people.length ? el('p', {}, '“Quote found”: a page says this about them. “On the page”: a page has their name and these words, but check who the words are about. “Open to check”: it could not be confirmed here. Open the page before you rely on any of them.') : '',
     v.web_searches.length ? el('p', {}, 'Continue on LinkedIn through Google: ', v.web_searches.flatMap((q, i) => [i ? ' · ' : '', link(google(q), q)])) : '',
     ...v.notes.map(n => el('p', {className: 's-no'}, n)));
   $('people').replaceChildren(...v.people.map(card));

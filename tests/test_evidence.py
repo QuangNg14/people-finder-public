@@ -49,7 +49,7 @@ def test_a_quote_beside_the_name_is_checked(text: str) -> None:
     ],
 )
 def test_a_neighbours_fact_is_not_theirs(text: str) -> None:
-    assert check_evidence("Lan Example", QUOTE, _page(text)) == "open"
+    assert check_evidence("Lan Example", QUOTE, _page(text)) == "page"
 
 
 def test_a_page_about_the_person_can_be_long() -> None:
@@ -63,7 +63,7 @@ def test_a_page_about_the_person_can_be_long() -> None:
 def test_a_title_with_two_people_is_not_about_either() -> None:
     page = _page(FILLER + QUOTE, "Minh Sample talks to Lan Example")
     assert not is_about("Lan Example", page) and not is_about("Minh Sample", page)
-    assert check_evidence("Lan Example", QUOTE, page) == "open"
+    assert check_evidence("Lan Example", QUOTE, page) == "page"
 
 
 def test_one_or_two_words_prove_nothing() -> None:
@@ -158,7 +158,7 @@ def test_dates_and_figures_stay(kept: str) -> None:
     ],
 )
 def test_no_kind_of_neighbour_lends_their_fact(name: str, text: str) -> None:
-    assert check_evidence(name, QUOTE, _page(text.format(q=QUOTE) + "\n" + FILLER)) == "open"
+    assert check_evidence(name, QUOTE, _page(text.format(q=QUOTE) + "\n" + FILLER)) == "page"
 
 
 @pytest.mark.parametrize(
@@ -174,7 +174,7 @@ def test_a_page_titled_with_their_name_still_mentions_others(text: str) -> None:
     page = _page(
         f"Lan Example is an intern.\n{FILLER}\n{text.format(q=QUOTE)}", "Lan Example | DevConf"
     )
-    assert check_evidence("Lan Example", QUOTE, page) == "open"
+    assert check_evidence("Lan Example", QUOTE, page) == "page"
 
 
 @pytest.mark.parametrize(
@@ -278,14 +278,14 @@ def test_a_second_tie_confirms_content() -> None:
     assert same_person("Lan Example", page, site="", org="Example Tools") == "checked"
     page = _news("Lan Example spoke.", '<a href="https://www.lanx.example.net/talks">x</a>')
     assert same_person("Lan Example", page, site="https://lanx.example.net/", org="") == "checked"
-    post = Page("https://lanx.example.net/post", "Notes", FILLER, "")
-    assert same_person("Lan Example", post, site="https://lanx.example.net/", org="") == "checked"
+    post = Page("https://blog.lanexample.com/post", "Notes", FILLER, "")
+    assert same_person("Lan Example", post, site="https://lanexample.com/", org="") == "checked"
 
 
 def test_a_repetitive_page_is_read_quickly() -> None:
     rows = "\n".join(f"Lan Example\nIntern\nMinh Sample\n{QUOTE}" for _ in range(20_000))
     began = time.monotonic()
-    assert check_evidence("Lan Example", QUOTE, _page(rows)) == "open"
+    assert check_evidence("Lan Example", QUOTE, _page(rows)) == "page"
     assert time.monotonic() - began < 5
 
 
@@ -337,3 +337,50 @@ def test_a_phone_after_a_date_is_still_removed() -> None:
 )
 def test_vietnamese_introductions_are_about_the_person(name: str, text: str, quote: str) -> None:
     assert check_evidence(name, quote, _page(f"{text}\n{FILLER}")) == "checked"
+
+
+@pytest.mark.parametrize(
+    ("name", "other"),
+    [
+        ("Tr\u1ea7n Minh", "Tr\u1ea7n Minh An"),
+        ("Nguy\u1ec5n Huy\u1ec1n", "Nguy\u1ec5n Huy\u1ec1n My"),
+        ("Lan Nguyen", "An Lan Nguyen"),
+    ],
+)
+def test_short_vietnamese_names_are_not_english_words(name: str, other: str) -> None:
+    assert check_evidence(name, QUOTE, _page(f"{other} is {QUOTE}. {FILLER}")) == "open"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://cs.example.edu/~lx/",
+        "https://sites.google.com/view/lx",
+        "https://medium.com/@lx",
+    ],
+)
+def test_a_personal_space_on_a_larger_site_is_theirs(url: str) -> None:
+    assert is_own_site("Lan Example", Page(url, "Lan Example", "x", ""))
+
+
+def test_a_company_post_on_the_saved_site_is_left_to_check() -> None:
+    post = Page("https://tools.example.net/news", "News", f"Minh Sample joins. {FILLER}", "")
+    assert same_person("Lan Example", post, site="https://tools.example.net", org="") == "open"
+
+
+def test_an_organization_before_a_job_title_is_still_theirs() -> None:
+    page = _news("Example Tools CEO Lan Example spoke.")
+    assert same_person("Lan Example", page, site="", org="Example Tools") == "checked"
+
+
+def test_text_without_punctuation_is_read_quickly() -> None:
+    words = " ".join(f"word {QUOTE} lan example" for _ in range(40_000))
+    began = time.monotonic()
+    check_evidence("Lan Example", QUOTE, _page(words))
+    assert time.monotonic() - began < 8
+
+
+def test_a_phone_written_like_an_amount_is_removed_after_a_contact_word() -> None:
+    assert scrub("Zalo 903.456.789") == "Zalo"
+    assert scrub("raised 903.456.789 dong") == "raised 903.456.789 dong"
+    assert scrub("from 01/2015 - 06/2019") == "from 01/2015 - 06/2019"

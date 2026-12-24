@@ -150,6 +150,10 @@ def page_key(url: str) -> str:
         return ""
 
 
+# Tags that style words inside a sentence. Any other tag starts a new line of text.
+_INLINE = frozenset({"a", "b", "strong", "em", "i", "u", "mark", "sup", "sub", "abbr"})
+
+
 class _Reader(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -163,6 +167,7 @@ class _Reader(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = dict(attrs)
+        self._break(tag)
         if tag in ("a", "link") and a.get("href"):
             self.links.append((a["href"] or "", "me" in (a.get("rel") or "").lower().split()))
         self._skip += tag in ("script", "style", "noscript")
@@ -173,7 +178,12 @@ class _Reader(HTMLParser):
             self._in_heading = True
             self.headings.append("")
 
+    def _break(self, tag: str) -> None:
+        if tag not in _INLINE:
+            self.text.append("\n")
+
     def handle_endtag(self, tag: str) -> None:
+        self._break(tag)
         if tag in ("script", "style", "noscript"):
             self._skip = max(0, self._skip - 1)
         if tag == "title":
@@ -185,7 +195,7 @@ class _Reader(HTMLParser):
         if self._in_title:
             self.titles[-1] += data
         elif not self._skip:
-            self.text.append(data)
+            self.text.append(re.sub(r"\s+", " ", data))
             if self._in_heading:
                 self.headings[-1] += data
 
@@ -206,6 +216,14 @@ def _is_public(url: str) -> bool:
         return False
     # Page addresses come from the open web, so they must not reach this machine or network.
     return bool(found) and all(ipaddress.ip_address(f[4][0]).is_global for f in found)
+
+
+def read_page(url: str, html: str) -> Page:
+    reader = _read(html)
+    title, heading = ("".join(x[:1]) for x in (reader.titles, reader.headings))
+    lines = (" ".join(t.split()) for t in "".join(reader.text).split("\n"))
+    text = "\n".join(filter(None, lines))
+    return Page(url, " ".join(title.split()), text, html, " ".join(heading.split()))
 
 
 def fetch_page(url: str) -> Page | None:
@@ -235,11 +253,7 @@ def fetch_page(url: str) -> Page | None:
                         if len(body) > MAX_BYTES:
                             break
                     html = body.decode(resp.encoding or "utf-8", errors="replace")
-                    reader = _read(html)
-                    title = " ".join("".join(reader.titles[:1]).split())
-                    heading = " ".join("".join(reader.headings[:1]).split())
-                    lines = (" ".join(t.split()) for t in reader.text)
-                    return Page(current, title, "\n".join(filter(None, lines)), html, heading)
+                    return read_page(current, html)
     except (httpx.HTTPError, httpx.InvalidURL, ValueError, LookupError) as exc:
         log.info("page not read: %s", type(exc).__name__)
     return None

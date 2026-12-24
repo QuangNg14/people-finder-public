@@ -9,7 +9,7 @@ import httpx
 import pytest
 import respx
 
-from core.links import Link, collect_links, fetch_page, own_links, profile_link
+from core.links import Link, collect_links, fetch_page, own_links, profile_link, read_page
 
 SITE = "https://lan.example.org/"
 SITE_X = "https://podcast.example.net/"
@@ -372,3 +372,10 @@ def test_a_guess_is_not_shown_beside_the_account_they_list() -> None:
             "Lan Example", SITE, ["https://www.youtube.com/@lanexmaple", "https://x.com/lanex"]
         )
     assert [(x.platform, x.handle) for x in found] == [("youtube", "lanexample"), ("x", "lanex")]
+
+
+def test_a_link_inside_a_sentence_does_not_split_it() -> None:
+    html = """<p>Lan Example is co-founder of
+      <a href="/t">Example Tools</a> and <b>hosts</b> a show.</p><p>Next<br>line</p>"""
+    page = read_page(SITE, html)
+    assert page.text == "Lan Example is co-founder of Example Tools and hosts a show.\nNext\nline"

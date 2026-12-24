@@ -28,10 +28,8 @@ log = logging.getLogger("people_finder.finder")
 MAX_PEOPLE = 15
 MAX_REGISTRY_RECORDS = 60
 PAGE_WORKERS = 8
-POINTS = {
-    ("met", True): 1.0, ("met", False): 0.5, ("partial", True): 0.4, ("partial", False): 0.2,
-    ("mismatch", True): -0.3, ("mismatch", False): -0.15,
-}  # fmt: skip
+POINTS = {"met": 1.0, "partial": 0.4, "mismatch": -0.3}
+TRUST = {"checked": 1.0, "record": 1.0, "page": 0.75, "open": 0.5}
 CONFIRMED = frozenset({"checked", "record"})
 # GDELT is left out: its one-request-per-five-seconds limit makes a page wait over a minute.
 NAME_SOURCES = (
@@ -108,7 +106,7 @@ def _unknown(label: str) -> dict[str, Any]:
 
 
 def _score(traits: list[dict[str, Any]]) -> float:
-    points = sum(POINTS.get((t["status"], t["check"] in CONFIRMED), 0.0) for t in traits)
+    points = sum(POINTS.get(t["status"], 0.0) * TRUST.get(t["check"], 0.0) for t in traits)
     return round(points / max(1, len(traits)), 3)
 
 
@@ -152,14 +150,12 @@ def _from_web(
             "check": check,
         }
         # A trait can come back twice, and the better supported answer stays.
-        if check != "absent" and (
-            traits[at]["check"] is None or (check == "checked" and traits[at]["check"] == "open")
-        ):
+        if TRUST.get(check, 0.0) > TRUST.get(traits[at]["check"], 0.0):
             traits[at] = claim
     if not name or all(t["status"] == "unknown" for t in traits):
         return None
     # A GitHub profile under their name that carries the quote is theirs, and so is what it lists.
-    proven = {str(t["source_url"]) for t in traits if t["check"] == "checked"}
+    proven = {str(t["source_url"]) for t in traits if t["check"] in ("checked", "page")}
     github = {
         u: u
         for u in proven

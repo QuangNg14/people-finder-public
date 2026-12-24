@@ -65,8 +65,9 @@ videos, articles, papers and code on request, and a search for similar people. I
 command, signed in; searches use that plan and take two to four minutes. Results stay in the browser
 tab and are never saved.
 
-- "Quote found" means this tool read the page, and it names that person and has those words. It is a
-  careful guess that the words are about them, not proof, so open the page before you rely on it.
+- "Quote found" means this tool read the page and those words follow that person's name. "On the page"
+  means both are there, but the words may be about someone else. "Open to check" means the page could
+  not confirm it. All three are careful guesses, so open the page before you rely on one.
 - Accounts are grouped by how they were found: listed by the person, linked on a site that may belong
   to someone else, or found by a search. The first group is the safest; check the others.
 - News and other content say "Check it is them" unless the page also names their site or organization.

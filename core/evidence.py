@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from bisect import bisect_left, bisect_right
+from bisect import bisect_left
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -19,12 +19,13 @@ from urllib.parse import unquote, urlsplit
 
 from core.resolve import fold, names_match
 
-Check = Literal["checked", "open", "absent"]
+Check = Literal["checked", "page", "open", "absent"]
 
 NEAR_WORDS = 120
 MIN_QUOTE_WORDS = 3
 MIN_PAGE_TEXT = 200  # less than this is a script-only or blocked page
 MIN_HANDLE = 5
+LINES_ABOVE = 3  # the quote's own line and two above: name, role, fact
 MAX_NAME_LINE = 5  # words; a longer line is a sentence, not a name
 
 # Services that give each person their own address, so a page there can be theirs.
@@ -53,7 +54,8 @@ _JOB = _set(
 _PAGE = _set(
     "linkedin twitter facebook instagram threads youtube tiktok github website email follow share "
     "bio about read more view profile contact home menu team speakers speaker people sponsor "
-    "vietnam hanoi saigon singapore"
+    "vietnam hanoi saigon singapore education experience background location projects research "
+    "skills awards publications interests languages overview pinned writing work company careers"
 )
 _FUNCTION = _set(
     "by with meet about hi hello hey i im m am from the a an our my your his her their guest "
@@ -67,10 +69,16 @@ _FAMILY = _set(
     "trinh mai cao ta luong luu to ha lam thai chau quach vuong phung kieu"
 )
 _PARTICLES = _set("van von de da di der den la bin al el dos ten")
-_PLACE_BEFORE = _set("in at of from near to o tai cua")  # "of Example Tools" is not a person
+_PLACE_BEFORE = _set("in at of from near o tai cua")  # "of Example Tools" is not a person
 _VERBS = _set("is was has joined founded leads led runs works worked la lam tung hien")
 _OWN_PAGE = _set(
     "s blog weblog website site homepage home page portfolio profile cv resume official"
+)
+_ALSO_NAMES = _set("an my to")  # English words above, but Vietnamese names too
+# Places and titles that Vietnamese pages capitalise like names.
+_PHRASES = re.compile(
+    r"\b(?:ha noi|viet nam|ho chi minh|da nang|giam doc|dieu hanh|dong sang lap|sang lap|"
+    r"truong phong)\b"
 )
 _FILLERS = _set("thi van")  # middle names shared by millions
 # Names found on almost every page, and words that name no organization at all.
@@ -78,9 +86,13 @@ _COMMON_ORGS = _set(
     "facebook google youtube zalo tiktok linkedin instagram twitter x meta apple spotify microsoft "
     "freelance freelancer independent stealth base"
 )
+_BESIDE = (_JOB | _FUNCTION) - _ALSO_NAMES
 
 _SEGMENTS = re.compile(r"\s*[|\u00b7\u2022\u2014\u2013:()\[\]]\s*|\s+-\s+")
-_FRONT = re.compile(r"/?(?:[a-z]{2}(?:-[a-z]{2})?|home|index\.html?|about(?:-me)?)?/?", re.I)
+_FRONT = re.compile(
+    r"/?(?:[a-z]{2}(?:-[a-z]{2})?|home|index\.html?|about(?:-me)?|~[\w.-]+|@[\w.-]+|view/[\w-]+)?/?",
+    re.IGNORECASE,
+)
 _STOP = re.compile(r"[.!?\n]")
 
 _AT, _DOT = r"(?:@|\s?[\[(]at[\])]\s?)", r"(?:\.|\s?[\[(]dot[\])]\s?)"
@@ -88,9 +100,13 @@ _EMAIL = re.compile(rf"[\w.+-]+{_AT}[\w-]+(?:{_DOT}[\w-]+)+", re.IGNORECASE)
 _DIGITS = re.compile(r"\+?\(?\d(?:[\s().,\-\u2013\u2014/\u2022\u00b7]*\d){7,}")
 _YEAR = r"(?:19|20)\d\d"
 _DATE = re.compile(
-    rf"{_YEAR}(?:\D+{_YEAR})+(?!\d)|{_YEAR}\D\d\d\D\d\d(?!\d)|\d\d\D\d\d\D{_YEAR}(?!\d)"
+    rf"(?:\d\d?[/.-])?{_YEAR}(?:\D+(?:\d\d?[/.-])?{_YEAR})+(?!\d)|{_YEAR}\D\d\d\D\d\d(?!\d)|\d\d\D\d\d\D{_YEAR}(?!\d)"
 )
 _AMOUNT = re.compile(r"(?!84\D)[1-9]\d{0,2}(?:([.,])\d{3})(?:\1\d{3})*")
+
+_CALL = re.compile(
+    r"(?:zalo|phone|tel|call|hotline|whatsapp|s\u0111t|li\u00ean h\u1ec7)\W*$", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,7 +144,7 @@ def scrub(text: str) -> str:
 
     def number(m: re.Match[str]) -> str:
         if _AMOUNT.fullmatch(m[0]):
-            return m[0]
+            return "" if _CALL.search(m.string[: m.start()][-20:]) else m[0]
         if date := _DATE.match(m[0]):
             rest = m[0][date.end() :]
             return m[0] if sum(c.isdigit() for c in rest) < 8 else date[0]
@@ -208,9 +224,9 @@ def _find_name(name: str, words: list[_Word]) -> list[_Named]:
                 # "Chi Nguyen Lan" addresses Nguyen Lan, but "Anh Minh Nguyen" may be one name.
                 address = before.folded in _HONORIFIC
                 polite = address and run[0].folded not in _FAMILY
-                longer = not (address or before.folded in _JOB | _FUNCTION)
+                longer = not (address or before.folded in _BESIDE)
             longer = longer or any(
-                _joined(w.gap) and w.capital and w.folded not in _JOB | _FUNCTION for w in after
+                _joined(w.gap) and w.capital and w.folded not in _BESIDE for w in after
             )
             fits = _same_accents(spelling, run) and not longer
             if i not in out or (fits and not out[i].clean):
@@ -251,7 +267,7 @@ def _name_words(words: Sequence[_Word]) -> list[_Word]:
     """What is left of a run of capitals once titles and page words are taken away."""
     rest = [w for w in words if w.folded not in _JOB | _PAGE]
     while rest and (
-        rest[0].folded in _FUNCTION
+        rest[0].folded in _FUNCTION - _ALSO_NAMES
         or (len(rest) > 1 and rest[0].folded in _HONORIFIC and rest[1].folded in _FAMILY)
     ):
         rest = rest[1:]
@@ -264,16 +280,24 @@ def _others(words: list[_Word], own: frozenset[str]) -> list[int]:
 
     def is_other(part: Sequence[_Word], at_least: int) -> bool:
         rest = _name_words(part)
+        left = _PHRASES.sub("", " ".join(w.folded for w in rest)).split()
+        rest = [w for w in rest if w.folded in left]
+        if len(rest) > 1 and rest[0].folded in _HONORIFIC and {w.folded for w in rest[1:]} <= own:
+            rest = rest[1:]  # "Chi Lan" is Nguyen Lan herself
         return len(rest) >= at_least and not {w.folded for w in rest} <= own
 
     for start, end in _runs(words):
-        after_place = start > 0 and words[start - 1].folded in _PLACE_BEFORE
-        if not (after_place and _joined(words[start].gap)) and is_other(words[start:end], 2):
+        before = words[start - 1].folded if start else ""
+        after_place = before in _PLACE_BEFORE and _joined(words[start].gap)
+        after_job = before in _JOB and words[start].gap == ", "  # "Founder, Example Tools"
+        if not (after_place or after_job) and is_other(words[start:end], 2):
             found.add(start)
     lines = [i for i, w in enumerate(words) if i == 0 or "\n" in w.gap]
     for start, end in zip(lines, [*lines[1:], len(words)], strict=True):
         line = words[start:end]
-        short = len(line) <= MAX_NAME_LINE
+        short = len(line) <= MAX_NAME_LINE and all(
+            _joined(w.gap) or w.gap == ". " for w in line[1:]
+        )
         if short and all(w.capital or w.raw in _PARTICLES for w in line) and is_other(line, 1):
             found.add(start)
     for i in range(len(words) - 1):
@@ -403,7 +427,8 @@ def _same_line(words: list[_Word], name: str, org: str) -> bool:
         if words[i].folded != wanted[0] or lines[i] not in with_name:
             continue
         end = i + len(wanted)
-        longer = end < len(words) and _joined(words[end].gap) and words[end].capital
+        after = words[end] if end < len(words) else None
+        longer = after and _joined(after.gap) and after.capital and after.folded not in _JOB
         if [w.folded for w in words[i:end]] == wanted and words[i].capital and not longer:
             return True
     return False
@@ -420,7 +445,9 @@ def same_person(
     if page and key:
         host, path = _address(page.url)
         if re.match(rf"(?:[\w-]+\.)*{re.escape(key)}(?![\w.-])", host + path):
-            return "checked"
+            # Their posts rarely repeat their name, but a site can turn out to be a company's.
+            sure = _address_is_theirs(name, site) or names_person(name, page) == "checked"
+            return "checked" if sure else "open"
     named = names_person(name, page, aliases)
     if page is None or named != "checked":
         return named
@@ -430,7 +457,8 @@ def same_person(
 
 
 def check_evidence(name: str, quote: str, page: Page | None, aliases: Sequence[str] = ()) -> Check:
-    """checked: the quote is there, about them. open: a person must look. absent: not about them.
+    """checked: the quote is there, about them. page: both are there, maybe about someone else.
+    open: it could not be confirmed here. absent: the page is not about them.
 
     This proves the page says the words, not that the words prove the trait; the reader sees both.
     """
@@ -455,7 +483,7 @@ def check_evidence(name: str, quote: str, page: Page | None, aliases: Sequence[s
     others = [i for i in _others(words, frozenset(fold(name).split())) if i not in addressed]
     about = is_about(name, page)
     theirs = any(_belongs(words, mine, others, i, i + size, about) for i in starts)
-    return "checked" if theirs else "open"
+    return "checked" if theirs else "page"
 
 
 def _belongs(
@@ -468,15 +496,15 @@ def _belongs(
 
     def back_to(stop: re.Pattern[str] | str, times: int = 1) -> int:
         i = start
-        while i > 0:
+        while i > max(0, start - 2 * NEAR_WORDS):
             times -= bool(re.search(stop, words[i].gap))
             if times == 0:
                 break
             i -= 1
         return i
 
-    if start in others[bisect_left(others, start) : bisect_right(others, start)]:
-        return False  # the quote opens with another name
+    if other_in(start, start + 1) and any(w.folded in _VERBS for w in words[start + 1 : start + 4]):
+        return False  # "Minh Sample is ...": the quote is openly about someone else
     after = bisect_left(mine, start, key=lambda f: f.start)
     following = mine[after] if after < len(mine) else None
     if following and following.end <= end:
@@ -491,5 +519,5 @@ def _belongs(
         near = about or start - before.end <= NEAR_WORDS
         if near and not other_in(before.end, start):
             return True
-    # On a page about them, only a name right above the quote takes it away.
-    return about and not other_in(back_to("\n", 2), start)
+    # On a page about them, only a name just above the quote takes it away.
+    return about and not other_in(back_to("\n", LINES_ABOVE), start)
