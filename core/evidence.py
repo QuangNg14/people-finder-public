@@ -64,6 +64,21 @@ _FUNCTION = _set(
     "you there here currently previously formerly also both"
 )
 _HONORIFIC = _set("ong ba anh chi co chu bac em")  # forms of address, but also given names
+# As written, because "chu" also stands for "owner of" and "co" for "has".
+_ADDRESS = frozenset(
+    (
+        "\u00f4ng",
+        "b\u00e0",
+        "anh",
+        "ch\u1ecb",
+        "c\u00f4",
+        "ch\u00fa",
+        "b\u00e1c",
+        "em",
+        "b\u1ea1n",
+        "th\u1ea7y",
+    )
+)
 _FAMILY = _set(
     "nguyen tran le pham hoang huynh phan vu vo dang bui do ho ngo duong ly dinh dao doan truong "
     "trinh mai cao ta luong luu to ha lam thai chau quach vuong phung kieu"
@@ -305,6 +320,12 @@ def _others(words: list[_Word], own: frozenset[str]) -> list[int]:
         opens = i == 0 or _STOP.search(words[i].gap)
         subject = opens and words[i].capital and words[i + 1].folded in _VERBS
         if subject and words[i].raw.casefold() != "m\u00ecnh" and is_other(words[i : i + 1], 1):
+            found.add(i)
+        # "anh Tuan" in the middle of a sentence is someone, also with one name only.
+        given = words[i + 1]
+        address = unicodedata.normalize("NFC", words[i].raw) in _ADDRESS
+        named = given.capital and _joined(given.gap)
+        if address and named and given.folded not in own | _JOB | _PAGE:
             found.add(i)
     return sorted(found)
 

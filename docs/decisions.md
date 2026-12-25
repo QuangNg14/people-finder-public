@@ -360,7 +360,10 @@ A quote is shown at one of three levels: it follows the person's name, it is on 
 but may be about someone else, or it could not be confirmed. The rules are word lists and page order,
 so they are sometimes wrong. `tests/test_layouts.py` scores them on ordinary pages in both directions:
 38 of 53 true facts confirmed, the other 15 shown as "On the page", and 3 of 14 hard false ones
-confirmed. Prefer keeping that balance over adding rules.
+confirmed. Those pages are also the ones the rules were written with, so real mistakes are more common:
+of 16 new hard cases a reviewer wrote, 10 are still confirmed, for example a speaker card with the role
+above the name, or "is not a founder of". "Quote found" means open the page before relying on it.
+Prefer keeping that balance over adding rules.
 
 **Because:** the owner depends on those accounts, and LinkedIn forbids software that
 scrapes or automates it, Meta's terms cover collection while signed in, and X bans scraping. A

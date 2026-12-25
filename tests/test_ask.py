@@ -91,6 +91,15 @@ def test_encoded_names_and_brackets_in_addresses_still_match(
     assert page_key("https://en.example.org/wiki/Lan_(founder)") in seen
 
 
+def test_an_unusual_line_break_in_a_result_does_not_lose_the_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    title = "Lan \u2028 talks \u0085 today"
+    lines = _stream(structured_output={"ok": title}).replace("\\u2028", "\u2028")
+    _fake(monkeypatch, lines.replace("\\u0085", "\u0085"))
+    assert run_claude("x", {}, model="sonnet", web=True)[0] == {"ok": title}
+
+
 def test_failures_say_what_went_wrong(monkeypatch: pytest.MonkeyPatch) -> None:
     _fake(monkeypatch, _stream(is_error=True, result="Not logged in"), 1)
     with pytest.raises(ClaudeError, match="Not logged in"):

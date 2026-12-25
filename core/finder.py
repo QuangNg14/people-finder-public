@@ -364,12 +364,10 @@ def _from_registry(p: Person) -> dict[str, Any]:
 
 
 def _marks(p: dict[str, Any]) -> set[str]:
-    """What identifies this person beyond a name."""
-    links = [link for u in (*p["profiles"], *p["listed"]) if (link := profile_link(u))]
-    marks = {f"{x.platform}:{x.handle.lower()}" for x in links}
-    if domain := personal_domain(p["website"]):
-        marks.add(domain)
-    return marks
+    """What identifies this person beyond a name. A university's or employer's host does not."""
+    domain = personal_domain(p["website"])
+    own = {domain} if domain and _named_after("site", domain, p["name"]) else set()
+    return own | _keys([p["website"], *p["profiles"], *p["listed"]])
 
 
 def _combine(web: list[dict[str, Any]], registry: list[dict[str, Any]]) -> list[dict[str, Any]]:

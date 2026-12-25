@@ -155,6 +155,8 @@ def test_dates_and_figures_stay(kept: str) -> None:
         ("Lan Example", "Lan Example\nIntern\nMinh\nSample\n{q}"),
         ("Lan Example", "Lan Example is an intern. Minh is {q}."),
         ("Lan Example", "Lan Example is an intern. CEO Minh Sample, {q}."),
+        ("Lan Example", "Lan Example ph\u1ecfng v\u1ea5n anh Tu\u1ea5n, {q}."),
+        ("Lan Example", "Lan Example ph\u1ecfng v\u1ea5n b\u1ea1n H\u01b0\u01a1ng, {q}."),
     ],
 )
 def test_no_kind_of_neighbour_lends_their_fact(name: str, text: str) -> None:
@@ -332,6 +334,16 @@ def test_a_phone_after_a_date_is_still_removed() -> None:
             "Kai V\u00ed D\u1ee5",
             "MC Kai V\u00ed D\u1ee5 s\u1ebd d\u1eabn d\u1eaft ch\u01b0\u01a1ng tr\u00ecnh",
             "s\u1ebd d\u1eabn d\u1eaft ch\u01b0\u01a1ng tr\u00ecnh",
+        ),
+        (
+            "Kai V\u00ed D\u1ee5",  # "owner of" and "has" differ from forms of address by an accent
+            "Kai V\u00ed D\u1ee5 l\u00e0 ch\u1ee7 Orbit Labs, c\u00f3 Orbit Labs t\u1eeb 2015.",
+            "ch\u1ee7 Orbit Labs, c\u00f3 Orbit Labs t\u1eeb 2015",
+        ),
+        (
+            "Kai V\u00ed D\u1ee5",
+            "Kai V\u00ed D\u1ee5 l\u00e0 MC. Sau \u0111\u00f3 anh Kai m\u1edf Orbit Labs.",
+            "anh Kai m\u1edf Orbit Labs",
         ),
     ],
 )

@@ -385,6 +385,30 @@ def test_registry_people_and_web_people_with_one_shared_link_are_one_person(
     assert merged["identifiers"]["orcid"] == "0000-0002-1825-0097"
 
 
+@pytest.mark.parametrize(
+    ("name", "listed"),
+    [
+        ("Lan Example", "https://people.example.edu/faculty/lan-example"),  # one host, two pages
+        ("Minh Sample", "https://people.example.edu/staff/lan-example-2"),  # one page, two names
+    ],
+)
+def test_a_registry_person_needs_the_same_name_and_the_same_page(
+    world: dict[str, Any], name: str, listed: str
+) -> None:
+    page = "https://people.example.edu/staff/lan-example-2"
+    world["parsed"] |= {"employers": ["Example University"]}
+    job = {"org": "Example University", "city": None, "region": None, "country": None,
+           "title": "Professor", "department": None, "start": None, "end": None}  # fmt: skip
+    world["registry"] = [
+        hit(S.ORCID, "https://orcid.org/0000-0002-1825-0097", name, orcid="0000-0002-1825-0097",
+            employment=[job], links=[listed])
+    ]  # fmt: skip
+    world["people"] = [_candidate("L\u00e2n Example", "co-founder of Example Tools", website=page)]
+    world["pages"][TEAM] = _team("L\u00e2n Example is co-founder of Example Tools.")
+    people = finder.search("x")["people"]
+    assert sorted(p["name"] for p in people) == sorted(["L\u00e2n Example", name])
+
+
 def test_one_failing_side_does_not_lose_the_other(world: dict[str, Any]) -> None:
     world["parsed"] |= {"schools": ["Example University"]}
     world["people"] = ClaudeError("Claude took longer than 420 seconds.")
@@ -454,6 +478,24 @@ def test_one_failed_search_is_said_and_the_other_is_kept(world: dict[str, Any]) 
     r = finder.search("x")
     assert [p["name"] for p in r["people"]] == ["Lan Example"]
     assert len(r["notes"]) == 1 and "may be missing" in r["notes"][0] and "420" in r["notes"][0]
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "https://podcasts.apple.com/us/podcast/talks/id5?i=%d",
+        "https://www.facebook.com/permalink.php?story_fbid=%d&id=9",
+    ],
+)
+def test_two_episodes_of_one_show_do_not_join_two_people(world: dict[str, Any], page: str) -> None:
+    one, two = page % 1, page % 2
+    world["people"] = [_candidate("Lan Example", "co-founder of Example Tools", url=one)]
+    world["more"] = [_candidate("Lan Example", "teaches yoga in Hanoi", url=two, organization="")]
+    world["pages"] = {
+        one: Page(one, "One", f"Lan Example is co-founder of Example Tools. {FILLER}", ""),
+        two: Page(two, "Two", f"Lan Example teaches yoga in Hanoi. {FILLER}", ""),
+    }
+    assert len(finder.search("x")["people"]) == 2
 
 
 @pytest.mark.parametrize("error", [KeyError("people"), OSError("no more processes")])

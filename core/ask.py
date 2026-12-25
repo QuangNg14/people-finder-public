@@ -203,7 +203,8 @@ def run_claude(
     except subprocess.TimeoutExpired:
         raise ClaudeError(f"Claude took longer than {timeout} seconds.") from None
     try:
-        events = [json.loads(line) for line in done.stdout.splitlines() if line.strip()]
+        # Not splitlines: a title can hold another kind of line break, such as U+2028.
+        events = [json.loads(line) for line in done.stdout.split("\n") if line.strip()]
     except ValueError:
         events = []
     answer = next((e for e in reversed(events) if e.get("type") == "result"), None)

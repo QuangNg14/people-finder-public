@@ -80,7 +80,7 @@ _NOT_ACCOUNTS = frozenset(
         "home", "i", "iframe_api", "intent", "legal", "live", "login", "marketplace", "messages",
         "oembed", "orgs", "p", "pages", "people", "photo", "playlist", "plugins", "podcasts",
         "policies", "premium", "pricing", "privacy", "redirect", "reel", "reels", "results",
-        "search", "settings", "share", "sharer", "sharer.php", "shorts", "signup", "sponsors",
+        "search", "settings", "share", "sharer", "shorts", "signup", "sponsors",
         "stories", "terms", "topics", "tr", "trending", "tv", "user", "watch",
     }
 )  # fmt: skip
@@ -144,6 +144,9 @@ def profile_link(url: str) -> Link | None:
         found = pattern.fullmatch(path)
         if found is None or found[1].lower() in _NOT_ACCOUNTS:
             return None
+        # A Facebook post ("permalink.php?...") or one episode of a show, not the account.
+        if found[1].lower().endswith(".php") or _episode(url):
+            return None
         if platform == "youtube" and path == f"/{found[1]}":
             own_page = found[1].lower() in _YOUTUBE_PAGES
             if own_page or _host(url) not in ("youtube.com", "m.youtube.com"):
@@ -155,6 +158,12 @@ def profile_link(url: str) -> Link | None:
     return None
 
 
+def _episode(url: str) -> str | None:
+    if not on_host(url, ("podcasts.apple.com",)):
+        return None
+    return next(iter(parse_qs(urlsplit(url).query).get("i", [])), None)
+
+
 def page_key(url: str) -> str:
     """One spelling per page or account, so www, country hosts, and slashes do not matter.
 
@@ -163,6 +172,8 @@ def page_key(url: str) -> str:
     link = profile_link(url)
     if link:
         return f"{link.platform}:{link.handle.lower()}"
+    if episode := _episode(url):
+        return f"episode:{episode}"
     try:
         return canonical_url(url).split("://", 1)[-1]
     except ValueError:
@@ -366,7 +377,10 @@ def _site_links(name: str, website: str, known: Iterable[str]) -> list[Link]:
         ]
     found = own_links(page.html, website, name, known)
     hubs = {
-        h for href, _ in _read(page.html).links if on_host(h := _join(website, href), LINK_PAGES)
+        h
+        for href, _ in _read(page.html).links
+        if on_host(h := _join(website, href), LINK_PAGES)
+        if urlsplit(h).path.strip("/")  # not the service itself, as in "Made with Linktree"
     }
     named = sorted(h for h in hubs if _is_theirs(urlsplit(h).path.strip("/"), name, known))
     hub = named[0] if named else next(iter(hubs)) if len(hubs) == 1 else None
@@ -416,8 +430,13 @@ def collect_links(
         if (link := profile_link(url))
     ]
     known = [x.handle for x in found if x.basis == "own"]
+    namesake = False
     if website and not on_host(website, NO_FETCH):
-        found += _site_links(name, website, known)
+        on_site = _site_links(name, website, known)
+        shown = {x.handle.lower() for x in on_site if x.platform == "linkedin"}
+        # The search gave another LinkedIn, so this may be the site of someone with their name.
+        namesake = bool(searched and shown) and not searched & shown
+        found += [replace(x, basis="site") for x in on_site] if namesake else on_site
     tried: set[str] = set()
     for github in sorted((x for x in found if x.platform == "github"), key=_strength):
         if github.handle.lower() in tried or len(tried) == MAX_GITHUB:
@@ -428,6 +447,7 @@ def collect_links(
         if names_agree(name, on_github):
             domain = personal_domain(website)
             agrees = domain is not None and domain == personal_domain(payload.get("blog"))
+            agrees = agrees and not namesake
             basis: Basis = "own" if github.basis == "own" or agrees else "search"
             found.append(replace(github, basis=basis, found_on=github.found_on or website))
             x_handle = payload.get("twitter_username")

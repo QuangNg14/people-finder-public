@@ -15,6 +15,7 @@ from core.links import (
     fetch_page,
     own_links,
     page_accounts,
+    page_key,
     profile_link,
     read_page,
 )
@@ -67,6 +68,10 @@ def test_profile_urls_are_recognised(url: str, platform: str, handle: str) -> No
         "https://www.linkedin.com/shareArticle?url=x",
         "https://www.facebook.com/sharer/sharer.php?u=x",
         "https://www.facebook.com/groups/123",
+        "https://www.facebook.com/permalink.php?story_fbid=1&id=2",
+        "https://m.facebook.com/story.php?story_fbid=1&id=2",
+        "https://www.facebook.com/photo.php?fbid=1",
+        "https://podcasts.apple.com/us/podcast/lan-talks/id123?i=1000",
         "https://www.instagram.com/p/abc/",
         "https://www.threads.net/@lan/post/1",
         "https://twitter.com/intent/tweet?text=x",
@@ -91,6 +96,16 @@ def test_profile_urls_are_recognised(url: str, platform: str, handle: str) -> No
 )
 def test_posts_shares_and_lookalikes_are_not_profiles(url: str) -> None:
     assert profile_link(url) is None
+
+
+def test_every_episode_and_post_is_its_own_page() -> None:
+    show, post = "https://podcasts.apple.com/%s/podcast/%s/id5", "https://www.facebook.com/%s"
+    first = page_key(show % ("us", "one") + "?i=1&uo=4")
+    assert first == page_key(show % ("vn", "mot") + "?i=1")
+    assert first != page_key(show % ("us", "two") + "?i=2")
+    one, two = (page_key(post % f"permalink.php?story_fbid={n}") for n in (1, 2))
+    assert one != two
+    assert page_key(show % ("us", "one")) == "podcast:id5"
 
 
 def test_an_encoded_name_is_one_handle() -> None:
@@ -371,6 +386,38 @@ def test_a_link_page_on_their_site_is_followed_once() -> None:
         )
         found = collect_links("Lan Example", SITE, [])
     assert [(x.platform, x.basis, x.found_on) for x in found] == [("threads", "own", hub)]
+
+
+def test_the_link_services_own_accounts_are_not_theirs() -> None:
+    html = '<title>Lan Example</title><a href="https://linktr.ee/">Made with Linktree</a>'
+    service = '<a href="https://www.instagram.com/linktr.ee">Instagram</a>'
+    with respx.mock(assert_all_called=False) as router:
+        router.get(SITE).mock(return_value=httpx.Response(200, html=html))
+        router.get("https://linktr.ee/").mock(return_value=httpx.Response(200, html=service))
+        assert collect_links("Lan Example", SITE, []) == []
+
+
+@pytest.mark.parametrize(("searched", "basis"), [("lan-founder", "site"), ("lan-photo", "own")])
+def test_a_site_with_another_linkedin_may_be_a_namesakes(searched: str, basis: str) -> None:
+    html = (
+        '<title>Lan Example</title><a href="https://www.linkedin.com/in/lan-photo">in</a>'
+        '<a href="https://www.instagram.com/lanexample">ig</a>'
+        '<a href="https://github.com/lanexample">gh</a>'
+    )
+    api = "https://api.github.com/users/lanexample"
+    with respx.mock(assert_all_called=False) as router:
+        router.get(SITE).mock(return_value=httpx.Response(200, html=html))
+        router.get(api).mock(
+            return_value=httpx.Response(
+                200, json={"login": "lanexample", "name": "Lan Example", "blog": SITE}
+            )
+        )
+        router.get(f"{api}/social_accounts").mock(return_value=httpx.Response(200, json=[]))
+        found = collect_links("Lan Example", SITE, [f"https://www.linkedin.com/in/{searched}"])
+    assert {x.platform: x.basis for x in found if x.platform != "linkedin"} == {
+        "instagram": basis, "github": basis,
+    }  # fmt: skip
+    assert searched in {x.handle for x in found}
 
 
 def test_the_strongest_basis_wins_for_the_same_account() -> None:
