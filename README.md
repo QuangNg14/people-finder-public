@@ -106,15 +106,17 @@ Nothing polls: schedule `whats-new` yourself if you want a digest.
 ### In a Claude chat
 
 `.claude/skills/people-finder/SKILL.md` lets you ask in a normal Claude Code chat, in English or
-Vietnamese, and keep going: "show me what the first one published", "find more people like her",
-"which of them have LinkedIn?". It uses two tools of the MCP server below: `search_people` runs two web
-searches at once, joins them, checks every quote and collects accounts; `person_content` gathers one
-person's content. Claude then matches their accounts with its own web search. When that is not enough and
-the [Claude in Chrome](https://claude.com/chrome) extension is connected, it offers to look in your own
-signed-in Chrome: Google, Facebook, Threads or X, only for people you name, and never LinkedIn. It only
-reads, but those sites do not allow automated use and could restrict your account (D26). Copy the folder to `~/.claude/skills/` to use it outside this repository. People
-found are remembered only while the session runs. It works where the server runs, so on this computer
-or through a remote session to it, not in a cloud session.
+Vietnamese, and keep going: "show me what the first one published", "find more people like her", "which of
+them have LinkedIn?". It uses two tools of the MCP server below: `search_people` runs two web searches at
+once, joins them, checks every quote and collects accounts; `person_content` gathers one person's content.
+Claude then matches their accounts with its own web search. When that is not enough and the [Claude in
+Chrome](https://claude.com/chrome) extension is connected, it offers to look in your own signed-in Chrome:
+Google, Facebook, Threads or X, only for people you name, and never LinkedIn. It only reads, but those
+sites do not allow automated use and could restrict your account (D26). Copy the folder to
+`~/.claude/skills/` to use it outside this repository. The server remembers people found only while the
+session runs, but Claude Code keeps its own transcript of every chat on this computer, results included.
+It works where the server runs, so on this computer or through a remote session to it, not in a cloud
+session.
 
 The MCP server exposes the other operations as tools too (`dossier`, `discover`, `find_people`,
 `find_handle`, `list_sources`, `footprint_page`, `whats_new`):
