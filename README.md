@@ -65,8 +65,9 @@ becomes a card: the quote and link behind every trait, their public accounts, th
 videos, articles, papers and code on request, and a search for similar people. It needs the `claude`
 command, signed in; searches use that plan and take two to four minutes. Each one runs two web
 searches, because a single search finds different people every time. Results stay in the browser
-tab. The cache file below keeps the raw answers of the podcast directory, GitHub and the research
-registries, which can name the person, and clears them once they are up to two weeks old.
+tab. The cache file below keeps the raw answers of the podcast directory, GitHub, the research
+registries and most sources you add a key for, such as Exa. They can name the person, and are cleared
+once they are up to two weeks old.
 
 - "Quote found" means this tool read the page and those words follow that person's name. "On the page"
   means both are there, but the words may be about someone else. "Open to check" means the page could

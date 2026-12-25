@@ -114,7 +114,10 @@ _STOP = re.compile(r"[.!?\n]")
 
 _AT, _DOT = r"(?:@|\s?[\[(]at[\])]\s?)", r"(?:\.|\s?[\[(]dot[\])]\s?)"
 _EMAIL = re.compile(rf"(?<![\w.+-])[\w.+-]+{_AT}[\w-]+(?:{_DOT}[\w-]+)+", re.IGNORECASE)
-_SPACED_EMAIL = re.compile(r"(?<![\w.+-])([\w.+-]+)\s?@\s+(?:[\w-]+\.)+[a-z]{2,}\b", re.IGNORECASE)
+_SPACED_EMAIL = re.compile(
+    r"(?<![\w.+-])([\w.+-]+)\s?@\s+((?:[\w-]+\.)+[a-z]{2,})\b", re.IGNORECASE
+)
+_MAILBOX = re.compile(r"(?:gmail|yahoo|hotmail|outlook|icloud)\.", re.IGNORECASE)
 _DIGITS = re.compile(r"\+?\(?\d(?:[\s().,\-\u2013\u2014/\u2022\u00b7]*\d){7,}")
 _YEAR = r"(?:19|20)\d\d"
 _DATE = re.compile(
@@ -123,10 +126,12 @@ _DATE = re.compile(
 _AMOUNT = re.compile(r"(?!84\D)[1-9]\d{0,2}(?:([.,])\d{3})(?:\1\d{3})*")
 
 _CALL = re.compile(
-    r"(?:zalo|phone|mobile|cell|tel|call|hotline|whatsapp|\bs?[d\u0111]t|li\u00ean h\u1ec7"
+    r"(?:zalo|phone|tel|call|hotline|whatsapp|\bs?[d\u0111]t|li\u00ean h\u1ec7"
     r"|\u0111i\u1ec7n tho\u1ea1i)\W*$",
     re.IGNORECASE,
 )
+# These words also come before user counts, so only the shape of a Vietnamese mobile is a phone.
+_MOBILE = re.compile(r"(?:mobile|cell)\W*[35789]\d\d\.\d{3}\.\d{3}$", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,14 +169,18 @@ def scrub(text: str) -> str:
 
     def number(m: re.Match[str]) -> str:
         if _AMOUNT.fullmatch(m[0]):
-            return "" if _CALL.search(m.string[: m.start()][-20:]) else m[0]
+            before = m.string[: m.start()][-20:]
+            return "" if _CALL.search(before) or _MOBILE.search(before + m[0]) else m[0]
         if date := _DATE.match(m[0]):
             rest = m[0][date.end() :]
             return m[0] if sum(c.isdigit() for c in rest) < 8 else date[0]
         return ""
 
     def spaced(m: re.Match[str]) -> str:
-        return m[0] if fold(m[1]) in _JOB else ""  # "Founder @ example.com" is a job
+        # "Founder @ example.com" and "PM @ Example.com" are jobs, not addresses.
+        job = set(fold(m[1]).split()) <= _JOB
+        company = m[2][0].isupper() and not _MAILBOX.match(m[2])
+        return m[0] if job or company else ""
 
     text = _SPACED_EMAIL.sub(spaced, _EMAIL.sub("", text))
     return " ".join(_DIGITS.sub(number, text).split())
@@ -303,8 +312,13 @@ def _name_words(words: Sequence[_Word]) -> list[_Word]:
     return rest[start:]
 
 
-def _others(words: list[_Word], own: frozenset[str]) -> list[int]:
-    """Where someone who is not this person may be named. Companies can be caught too."""
+def _others(
+    words: list[_Word], own: frozenset[str], called: frozenset[str] = frozenset()
+) -> list[int]:
+    """Where someone who is not this person may be named. Companies can be caught too.
+
+    `called`: their one-word nicknames, which count only after a form of address ("anh Tony").
+    """
     found: set[int] = set()
     if not words:
         return []
@@ -342,7 +356,7 @@ def _others(words: list[_Word], own: frozenset[str]) -> list[int]:
         group = i > 0 and _joined(words[i].gap) and words[i - 1].folded in _GROUP
         address = unicodedata.normalize("NFC", words[i].raw) in _ADDRESS and not group
         named = given.capital and _joined(given.gap)
-        if address and named and given.folded not in own | _JOB | _PAGE:
+        if address and named and given.folded not in own | called | _JOB | _PAGE:
             found.add(i)
     return sorted(found)
 
@@ -518,8 +532,8 @@ def check_evidence(name: str, quote: str, page: Page | None, aliases: Sequence[s
     mine = [f for f in _find_name(name, words) if f.clean]
     # "Anh Lan Example" starts one word before the name that was found in it.
     addressed = {f.start - 1 for f in mine if f.polite}
-    own = frozenset(fold(" ".join((name, *aliases))).split())
-    others = [i for i in _others(words, own) if i not in addressed]
+    own, called = frozenset(fold(name).split()), frozenset(map(fold, aliases))
+    others = [i for i in _others(words, own, called) if i not in addressed]
     about = is_about(name, page)
     theirs = any(_belongs(words, mine, others, i, i + size, about) for i in starts)
     return "checked" if theirs else "page"

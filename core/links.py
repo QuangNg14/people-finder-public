@@ -130,7 +130,8 @@ def on_host(url: str, hosts: Iterable[str]) -> bool:
     return any(host == h or host.endswith("." + h) for h in hosts)
 
 
-_PHONE = re.compile(r"\+?(?:0|84)\d{8,10}")  # some old Facebook addresses are a phone number
+# Some old Facebook addresses are a phone number: Vietnamese, or American with its country code.
+_PHONE = re.compile(r"\+?(?:(?:0|84)\d{8,10}|1[2-9]\d{9})")
 
 
 def profile_link(url: str) -> Link | None:

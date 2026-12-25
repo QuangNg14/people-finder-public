@@ -372,7 +372,14 @@ def _marks(p: dict[str, Any]) -> set[str]:
     """What identifies this person beyond a name. A university's or employer's host does not."""
     domain = personal_domain(p["website"])
     own = {domain} if domain and _named_after("site", domain, p["name"]) else set()
-    return own | _own_keys([p["website"], *p["profiles"], *p["listed"]])
+    keys = _own_keys([p["website"], *p["profiles"], *p["listed"]])
+    # A site's front page counts only under their name, in full or as in "lan.dev".
+    names = fold(p["name"]).split()
+    return own | {
+        k
+        for k in keys
+        if "/" in k or ":" in k or k.split(".")[0] in names or _named_after("site", k, p["name"])
+    }
 
 
 def _combine(web: list[dict[str, Any]], registry: list[dict[str, Any]]) -> list[dict[str, Any]]:

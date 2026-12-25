@@ -427,8 +427,25 @@ def test_text_without_punctuation_is_read_quickly() -> None:
 def test_a_phone_written_like_an_amount_is_removed_after_a_contact_word() -> None:
     for word in ("Zalo", "Mobile:", "Cell", "\u0110T:", "sdt", "\u0110i\u1ec7n tho\u1ea1i:"):
         assert scrub(f"{word} 903.456.789") == word.rstrip()
-    assert scrub("raised 903.456.789 dong") == "raised 903.456.789 dong"
+    for figure in (
+        "raised 903.456.789 dong", "Led mobile: 10,000,000 users", "mobile: 10.000.000 users",
+        "T-Mobile, 100,000,000 customers",
+    ):  # fmt: skip
+        assert scrub(figure) == figure
     assert scrub("from 01/2015 - 06/2019") == "from 01/2015 - 06/2019"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Lan Nguyen is a designer in Hanoi. Minh Nguyen is the founder of Orbit Labs.",
+        "Lan Nguyen is a designer in Hanoi, and anh Minh is the founder of Orbit Labs.",
+    ],
+)
+def test_a_colleague_with_a_word_of_their_other_name_is_someone_else(text: str) -> None:
+    page = _page(f"{text} {FILLER}")
+    also = ["Nguyen Thi Minh Lan"]
+    assert check_evidence("Lan Nguyen", "founder of Orbit Labs", page, also) == "page"
 
 
 def test_a_form_of_address_with_their_nickname_is_them() -> None:
@@ -441,7 +458,12 @@ def test_a_form_of_address_with_their_nickname_is_them() -> None:
 def test_an_email_written_with_spaces_is_removed_but_a_job_at_a_site_stays() -> None:
     assert scrub("write lan.photo @ example.com now") == "write now"
     assert scrub("write lan@ mail.example.com now") == "write now"
-    for kept in ("engineer @ example.com", "Instagram @lan.example", "meet @ 5.30pm"):
+    assert scrub("write Lan @ Gmail.com now") == "write now"
+    for kept in (
+        "engineer @ example.com", "Instagram @lan.example", "meet @ 5.30pm",
+        "Co-founder @ Example.com since 2021", "co-founder @ example.com", "PM @ Example.com",
+        "K\u1ef9 s\u01b0 @ Example.com",
+    ):  # fmt: skip
         assert scrub(kept) == kept
 
 

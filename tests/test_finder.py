@@ -413,6 +413,18 @@ def test_a_registry_person_needs_the_same_name_and_the_same_page(
     assert sorted(p["name"] for p in people) == sorted(["L\u00e2n Example", name])
 
 
+@pytest.mark.parametrize("site", ["https://bigcorp.example.com", "https://www.example.com/"])
+def test_an_employers_front_page_does_not_join_two_people(world: dict[str, Any], site: str) -> None:
+    world["parsed"] |= {"employers": ["Big Corp"]}
+    world["registry"] = [
+        hit(S.ORCID, "https://orcid.org/0000-0002-1825-0097", "Minh Sample",
+            orcid="0000-0002-1825-0097", links=[site])
+    ]  # fmt: skip
+    world["people"] = [_candidate("Minh Sample", "designer at Big Corp", website=site)]
+    world["pages"][TEAM] = _team("Minh Sample is a designer at Big Corp.")
+    assert len(finder.search("x")["people"]) == 2
+
+
 def test_one_failing_side_does_not_lose_the_other(world: dict[str, Any]) -> None:
     world["parsed"] |= {"schools": ["Example University"]}
     world["people"] = ClaudeError("Claude took longer than 420 seconds.")
