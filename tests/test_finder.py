@@ -8,7 +8,7 @@ import pytest
 
 from core import finder
 from core.ask import ClaudeError
-from core.evidence import Page
+from core.evidence import Page, check_evidence
 from core.http import SourceError
 from core.links import Link
 from core.models import Hit
@@ -945,3 +945,23 @@ def test_a_missing_openalex_record_is_mentioned(
     monkeypatch.setattr(SOURCES[S.OPENALEX], "fetch", lambda _: None)
     person = {"name": "Lan Example", "identifiers": {"orcid": "0000-0002-1825-0097"}}
     assert any("OpenAlex" in n for n in finder.profile(person)["notes"])
+
+
+def test_one_person_who_cannot_be_checked_does_not_lose_the_others(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+
+    def check(name: str, *args: Any) -> Any:
+        if name == "Minh Sample":
+            raise ValueError("odd page")
+        return check_evidence(name, *args)
+
+    monkeypatch.setattr(finder, "check_evidence", check)
+    world["people"] = [
+        _candidate("Minh Sample", "co-founder of Example Tools"),
+        _candidate("Lan Example", "co-founder of Example Tools"),
+    ]
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
+    r = finder.search("founders")
+    assert [p["name"] for p in r["people"]] == ["Lan Example"]
+    assert "1 person could not be checked and is missing here." in r["notes"]

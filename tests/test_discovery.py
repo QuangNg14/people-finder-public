@@ -87,4 +87,6 @@ def test_a_requested_location_also_applies_to_people_found_through_their_repos()
         r = discover("developer tools", location="Vietnam", sources=(S.GITHUB,))
         everywhere = discover("developer tools", sources=(S.GITHUB,))
     assert {e.handles["github"] for e in r.entities} == {"alpha", "delta"}
+    assert {e.handles["github"] for e in r.elsewhere} == {"bravo", "carol"}
+    assert everywhere.elsewhere == []
     assert len(everywhere.entities) == 4

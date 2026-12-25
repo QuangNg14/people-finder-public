@@ -116,6 +116,15 @@ def test_bad_searches_are_refused(port: int, body: Any) -> None:
     assert _call(port, "POST", "/api/search", body)[0] == 400
 
 
+def test_a_broken_request_still_gets_an_answer(port: int) -> None:
+    deep = "[" * 90_000
+    for length, body in (("abc", "{}"), ("-5", "{}"), (str(len(deep)), deep)):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        sent = {"Content-Type": "application/json", "Content-Length": length}
+        conn.request("POST", "/api/search", body, sent)
+        assert conn.getresponse().status == 400
+
+
 def test_a_profile_needs_a_name(port: int) -> None:
     assert _call(port, "POST", "/api/profile", {"person": {}})[0] == 400
 

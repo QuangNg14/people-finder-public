@@ -130,6 +130,9 @@ def on_host(url: str, hosts: Iterable[str]) -> bool:
     return any(host == h or host.endswith("." + h) for h in hosts)
 
 
+_PHONE = re.compile(r"\+?(?:0|84)\d{8,10}")  # some old Facebook addresses are a phone number
+
+
 def profile_link(url: str) -> Link | None:
     """The account a URL points to, or None for posts, share buttons, and everything else."""
     url = url.strip()
@@ -139,7 +142,7 @@ def profile_link(url: str) -> Link | None:
     path = parts.path.rstrip("/")
     if on_host(url, ("facebook.com",)) and path == "/profile.php":
         ids = parse_qs(parts.query).get("id")
-        if not ids or not (ids[0].isascii() and ids[0].isdigit()):
+        if not ids or not (ids[0].isascii() and ids[0].isdigit()) or _PHONE.fullmatch(ids[0]):
             return None
         return Link("facebook", f"https://www.facebook.com/profile.php?id={ids[0]}", ids[0])
     for host, platform, pattern in _PATTERNS:
@@ -149,7 +152,7 @@ def profile_link(url: str) -> Link | None:
         if found is None or found[1].lower() in _NOT_ACCOUNTS:
             return None
         # A Facebook post ("permalink.php?...") or one episode of a show, not the account.
-        if found[1].lower().endswith(".php") or _episode(url):
+        if found[1].lower().endswith(".php") or _episode(url) or _PHONE.fullmatch(found[1]):
             return None
         if platform == "youtube" and path == f"/{found[1]}":
             own_page = found[1].lower() in _YOUTUBE_PAGES

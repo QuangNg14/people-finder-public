@@ -77,7 +77,11 @@ def dossier(
 def discover(
     description: str, location: str | None = None, org: str | None = None, limit: int = 20
 ) -> dict[str, Any]:
-    """Ranked candidate people matching a natural-language description, each with evidence."""
+    """Ranked candidate people matching a natural-language description, each with evidence.
+
+    With `location`, `place_not_confirmed` holds people whose listed place could not be matched to
+    it. Some are there after all, such as "Berlin" for Germany, so check before leaving them out.
+    """
     return discover_json(description, location, org, limit)
 
 

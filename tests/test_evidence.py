@@ -287,8 +287,13 @@ def test_a_second_tie_confirms_content() -> None:
 
 
 @pytest.mark.parametrize(
-    "title", ["Lan Example,", "Lan Example, (CEO)", "Lan Example, \u521b\u59cb\u4eba"]
-)
+    "title",
+    [
+        "Lan Example,", "Lan Example, (CEO)", "Lan Example, \u521b\u59cb\u4eba",
+        "Lan Example,  | DevConf", "Lan Example, \u5275\u696d\u8005 | DevConf",
+        "Lan Example, \u043e\u0441\u043d\u043e\u0432\u0430\u0442\u0435\u043b\u044c | DevConf",
+    ],
+)  # fmt: skip
 def test_a_title_with_nothing_readable_after_a_comma_is_fine(title: str) -> None:
     page = read_page(SITE, f"<title>{title}</title><p>Lan Example is {QUOTE}. {FILLER}</p>")
     assert check_evidence("Lan Example", QUOTE, page) == "checked"
@@ -420,7 +425,8 @@ def test_text_without_punctuation_is_read_quickly() -> None:
 
 
 def test_a_phone_written_like_an_amount_is_removed_after_a_contact_word() -> None:
-    assert scrub("Zalo 903.456.789") == "Zalo"
+    for word in ("Zalo", "Mobile:", "Cell", "\u0110T:", "sdt", "\u0110i\u1ec7n tho\u1ea1i:"):
+        assert scrub(f"{word} 903.456.789") == word.rstrip()
     assert scrub("raised 903.456.789 dong") == "raised 903.456.789 dong"
     assert scrub("from 01/2015 - 06/2019") == "from 01/2015 - 06/2019"
 
@@ -430,3 +436,16 @@ def test_a_form_of_address_with_their_nickname_is_them() -> None:
         f"Kai V\u00ed D\u1ee5 l\u00e0 MC, sau \u0111\u00f3 anh Tony l\u00e0 {QUOTE}. {FILLER}"
     )
     assert check_evidence("Kai V\u00ed D\u1ee5", QUOTE, page, aliases=["Tony"]) == "checked"
+
+
+def test_an_email_written_with_spaces_is_removed_but_a_job_at_a_site_stays() -> None:
+    assert scrub("write lan.photo @ example.com now") == "write now"
+    assert scrub("write lan@ mail.example.com now") == "write now"
+    for kept in ("engineer @ example.com", "Instagram @lan.example", "meet @ 5.30pm"):
+        assert scrub(kept) == kept
+
+
+def test_one_endless_word_is_scrubbed_quickly() -> None:
+    started = time.perf_counter()
+    assert scrub("a" * 20_000) == "a" * 20_000
+    assert time.perf_counter() - started < 1

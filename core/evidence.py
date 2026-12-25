@@ -113,7 +113,8 @@ _FRONT = re.compile(
 _STOP = re.compile(r"[.!?\n]")
 
 _AT, _DOT = r"(?:@|\s?[\[(]at[\])]\s?)", r"(?:\.|\s?[\[(]dot[\])]\s?)"
-_EMAIL = re.compile(rf"[\w.+-]+{_AT}[\w-]+(?:{_DOT}[\w-]+)+", re.IGNORECASE)
+_EMAIL = re.compile(rf"(?<![\w.+-])[\w.+-]+{_AT}[\w-]+(?:{_DOT}[\w-]+)+", re.IGNORECASE)
+_SPACED_EMAIL = re.compile(r"(?<![\w.+-])([\w.+-]+)\s?@\s+(?:[\w-]+\.)+[a-z]{2,}\b", re.IGNORECASE)
 _DIGITS = re.compile(r"\+?\(?\d(?:[\s().,\-\u2013\u2014/\u2022\u00b7]*\d){7,}")
 _YEAR = r"(?:19|20)\d\d"
 _DATE = re.compile(
@@ -122,7 +123,9 @@ _DATE = re.compile(
 _AMOUNT = re.compile(r"(?!84\D)[1-9]\d{0,2}(?:([.,])\d{3})(?:\1\d{3})*")
 
 _CALL = re.compile(
-    r"(?:zalo|phone|tel|call|hotline|whatsapp|s\u0111t|li\u00ean h\u1ec7)\W*$", re.IGNORECASE
+    r"(?:zalo|phone|mobile|cell|tel|call|hotline|whatsapp|\bs?[d\u0111]t|li\u00ean h\u1ec7"
+    r"|\u0111i\u1ec7n tho\u1ea1i)\W*$",
+    re.IGNORECASE,
 )
 
 
@@ -167,7 +170,11 @@ def scrub(text: str) -> str:
             return m[0] if sum(c.isdigit() for c in rest) < 8 else date[0]
         return ""
 
-    return " ".join(_DIGITS.sub(number, _EMAIL.sub("", text)).split())
+    def spaced(m: re.Match[str]) -> str:
+        return m[0] if fold(m[1]) in _JOB else ""  # "Founder @ example.com" is a job
+
+    text = _SPACED_EMAIL.sub(spaced, _EMAIL.sub("", text))
+    return " ".join(_DIGITS.sub(number, text).split())
 
 
 @lru_cache(maxsize=50_000)

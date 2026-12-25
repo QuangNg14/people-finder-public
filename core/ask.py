@@ -268,7 +268,8 @@ def web_people(
 ) -> list[dict[str, Any]]:
     numbered = "\n".join(f"{i}. {t}" for i, t in enumerate(traits, 1))
     similar = (
-        f"\nPrefer people whose kind of work and seniority resemble this one: {like}\n"
+        f"\nPrefer people whose kind of work and seniority resemble this one: "
+        f"{json.dumps(like, ensure_ascii=False)}\n"
         "The traits are a guide here: aim for at least 5 people, even when they miss one or two.\n"
         if like
         else ""

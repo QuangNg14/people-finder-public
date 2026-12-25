@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import respx
 
-from core.api import dossier_json, find_handle_json, list_sources_json, to_jsonable
+from core.api import discover_json, dossier_json, find_handle_json, list_sources_json, to_jsonable
 from tests.conftest import load
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -82,3 +82,19 @@ def test_to_jsonable_handles_enums_and_dates() -> None:
     from core.models import SourceName, utcnow
 
     assert to_jsonable({"s": SourceName.EXA, "t": utcnow()})["s"] == "exa"
+
+
+def test_people_whose_place_could_not_be_matched_are_listed_apart() -> None:
+    user = load("github_user_torvalds.json") | {"location": "Portland, OR"}
+    with respx.mock(assert_all_called=False) as router:
+        router.get("https://api.github.com/search/users").mock(
+            return_value=httpx.Response(200, json=load("github_search_users.json"))
+        )
+        router.get(url__regex=r"https://api\.github\.com/users/[^/]+$").mock(
+            return_value=httpx.Response(200, json=user)
+        )
+        router.route().mock(return_value=httpx.Response(200, json={}))
+        r = discover_json("kernel developers", location="USA")
+    assert r["candidates"] == []
+    assert [e["display_name"] for e in r["place_not_confirmed"]] == ["Linus Torvalds"]
+    assert "place_not_confirmed" in r["footer"]

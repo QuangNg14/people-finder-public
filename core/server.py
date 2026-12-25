@@ -145,13 +145,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "This page only answers this computer."})
         if self.headers.get_content_type() != "application/json":
             return self._json(415, {"error": "Send JSON."})
-        length = int(self.headers.get("Content-Length") or 0)
         make = WORK.get(self.path)
         if make is None:
             return self._json(404, {"error": "Not found."})
         try:
+            length = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(length)) if 0 < length <= MAX_BODY else None
-        except ValueError:
+        except (ValueError, RecursionError):  # not a number, not JSON, or nested too deep
             body = None
         work = make(body) if isinstance(body, dict) else None
         if work is None:

@@ -502,8 +502,22 @@ def search(
         found = _join(job.result() for job in jobs if not job.exception())
         progress(f"Checking the pages behind {len(found)} people")
         pages = _pages(t["source_url"] for raw in found for t in raw["traits"])
-        kept = [p for raw in found if (p := _from_web(raw, labels, pages))]
-        return kept, len(found) - len(kept)
+        kept: list[dict[str, Any]] = []
+        failed = 0
+        for raw in found:
+            try:
+                person = _from_web(raw, labels, pages)
+            except Exception as exc:  # one odd page must not lose everyone else
+                log.warning("person not checked: %s", type(exc).__name__)
+                failed += 1
+                continue
+            if person:
+                kept.append(person)
+        if failed:
+            who = "1 person" if failed == 1 else f"{failed} people"
+            verb = "is" if failed == 1 else "are"
+            result["notes"].append(f"{who} could not be checked and {verb} missing here.")
+        return kept, len(found) - len(kept) - failed
 
     def from_registry() -> list[dict[str, Any]]:
         # The registries hold researchers, so other searches would only add noise.

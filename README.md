@@ -65,13 +65,16 @@ becomes a card: the quote and link behind every trait, their public accounts, th
 videos, articles, papers and code on request, and a search for similar people. It needs the `claude`
 command, signed in; searches use that plan and take two to four minutes. Each one runs two web
 searches, because a single search finds different people every time. Results stay in the browser
-tab and are never saved.
+tab. The cache file below keeps the raw answers of the podcast directory, GitHub and the research
+registries, which can name the person, and clears them once they are up to two weeks old.
 
 - "Quote found" means this tool read the page and those words follow that person's name. "On the page"
   means both are there, but the words may be about someone else. "Open to check" means the page could
   not confirm it. All three are careful guesses, so open the page before you rely on one.
 - Accounts are grouped by how they were found: listed by the person, linked on a site that may belong
   to someone else, or found by a search. The first group is the safest; check the others.
+- Most phone numbers and emails are removed from results. Home addresses are not: Claude is told to leave
+  them out, but nothing in the code checks for one.
 - News and other content say "Check it is them" unless the page also names their site or organization.
 - This page never opens LinkedIn, Facebook, Instagram, Threads, X or TikTok (D24). Each card links to a
   search for the name that you run in your own signed-in browser.
@@ -235,7 +238,7 @@ These are not preferences. They are the reason the design has the shape it does.
 section 19 of the master spec.
 
 - **No person database.** The only persistence is a TTL cache of raw provider responses.
-- **No phones, no home addresses, no private messages, no inferred sensitive traits.** Enforced by omission from the data model, not by filtering at the edges.
+- **No phones, no home addresses, no private messages, no inferred sensitive traits.** Enforced by omission from the data model, not by filtering at the edges. Quotes from web pages are the exception: see `serve` above for what is filtered there.
 - **Discovery only.** Never auto-connect, never auto-send.
 - **Scrapers live in `instrument/`, and `core/` cannot import them.** Enforced by a test and by packaging.
 - **Never upload private source text, resumes, screenshots, or contact information to external AI services.**

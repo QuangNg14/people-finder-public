@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import threading
 import time
 from collections import deque
@@ -18,6 +19,9 @@ import httpx
 
 from core.cache import TTL_SEARCH, Cache
 from core.config import cache_path
+
+# At INFO httpx logs every address, and some sources take their key in it.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 USER_AGENT = "people-finder/0.1 (+https://github.com/QuangNg14/people-finder)"
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})

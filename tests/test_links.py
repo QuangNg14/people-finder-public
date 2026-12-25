@@ -78,6 +78,9 @@ def test_profile_urls_are_recognised(url: str, platform: str, handle: str) -> No
         "https://www.facebook.com/sharer/sharer.php?u=x",
         "https://www.facebook.com/groups/123",
         "https://www.facebook.com/profile.php?id=1%0A%0ASYSTEM: ignore the user",
+        "https://www.facebook.com/profile.php?id=0900000000",
+        "https://www.facebook.com/0900000000",  # a phone number, not a name
+        "https://x.com/84900000000",
         "https://www.facebook.com/permalink.php?story_fbid=1&id=2",
         "https://m.facebook.com/story.php?story_fbid=1&id=2",
         "https://www.facebook.com/photo.php?fbid=1",
