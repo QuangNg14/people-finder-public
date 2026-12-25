@@ -281,17 +281,24 @@ def _runs(words: list[_Word]) -> Iterator[tuple[int, int]]:
 def _name_words(words: Sequence[_Word]) -> list[_Word]:
     """What is left of a run of capitals once titles and page words are taken away."""
     rest = [w for w in words if w.folded not in _JOB | _PAGE]
-    while rest and (
-        rest[0].folded in _FUNCTION - _ALSO_NAMES
-        or (len(rest) > 1 and rest[0].folded in _HONORIFIC and rest[1].folded in _FAMILY)
+    start, titles = 0, _FUNCTION - _ALSO_NAMES
+    while start < len(rest) and (
+        rest[start].folded in titles
+        or (
+            len(rest) - start > 1
+            and rest[start].folded in _HONORIFIC
+            and rest[start + 1].folded in _FAMILY
+        )
     ):
-        rest = rest[1:]
-    return rest
+        start += 1
+    return rest[start:]
 
 
 def _others(words: list[_Word], own: frozenset[str]) -> list[int]:
     """Where someone who is not this person may be named. Companies can be caught too."""
     found: set[int] = set()
+    if not words:
+        return []
 
     def is_other(part: Sequence[_Word], at_least: int) -> bool:
         rest = _name_words(part)

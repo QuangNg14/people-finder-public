@@ -26,7 +26,7 @@ MAX_BUDGET_USD = "2"
 
 _CHAR = r"[^\s\"'<>()\[\]\\,]"
 _TAIL = rf"(?:{_CHAR}|\({_CHAR}*\))"  # brackets belong to an address only in pairs
-_URL = re.compile(rf"(?:https?://)?(?:[\w-]+\.)+[a-z]{{2,}}/{_TAIL}*|https?://{_TAIL}+")
+_URL = re.compile(rf"(?:https?://)?(?:[\w-]{{1,63}}\.)+[a-z]{{2,}}/{_TAIL}*|https?://{_TAIL}+")
 # Search results list each address whole, also one with a comma or quote that would end `_URL`.
 _LISTED = re.compile(r'\\"url\\": ?\\"(.+?)\\"')
 

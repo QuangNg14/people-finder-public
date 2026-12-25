@@ -29,7 +29,9 @@ def channel_videos(channel_url: str, limit: int = 10) -> list[Hit]:
     if found is None:
         raise SourceError(name, "the channel page names no feed")
     try:
-        feed = ElementTree.fromstring(client.get(name, FEED, params={"channel_id": found[1]}).body)
+        # Descriptions can hold emails and phone numbers, so the feed is never kept on disk.
+        answer = client.get(name, FEED, params={"channel_id": found[1]}, ttl=0)
+        feed = ElementTree.fromstring(answer.body)
     except ElementTree.ParseError:
         raise SourceError(name, "the channel feed could not be read") from None
     hits = []

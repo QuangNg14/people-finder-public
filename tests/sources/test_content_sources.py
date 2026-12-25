@@ -118,6 +118,7 @@ def test_a_channels_videos_need_no_key() -> None:
     ]
     assert hits[0].payload["published"].startswith("2026-05-02")
     assert channel_videos(f"https://www.youtube.com/channel/{CHANNEL}")[1].title == "Older"
+    assert feed.call_count == 2  # descriptions hold emails and phones, so nothing is cached
 
 
 @respx.mock

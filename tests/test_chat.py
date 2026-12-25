@@ -194,6 +194,11 @@ def test_people_like_someone_found_leave_that_person_out(asked: list[Any]) -> No
     }  # fmt: skip
 
 
+def test_someone_private_cannot_be_described_as_the_example(asked: list[Any]) -> None:
+    found = chat.search_people("people in Hanoi", like="my ex-partner Minh Sample")
+    assert (found["declined"], found["people"], asked) == ("Private.", [], [])
+
+
 @pytest.mark.parametrize("description", ["", "   ", "x" * 2001])
 def test_a_description_must_be_usable(asked: list[Any], description: str) -> None:
     with pytest.raises(ValueError, match="Describe"):

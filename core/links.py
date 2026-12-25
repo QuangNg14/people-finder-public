@@ -12,8 +12,10 @@ import ipaddress
 import logging
 import re
 import socket
+import ssl
 import time
 import unicodedata
+import zlib
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -21,6 +23,7 @@ from html.parser import HTMLParser
 from typing import Any, Literal
 from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 
+import httpcore
 import httpx
 
 from core.evidence import (
@@ -44,6 +47,7 @@ BASIS_ORDER: dict[Basis, int] = {"own": 0, "site": 1, "search": 2}
 
 USER_AGENT = "Mozilla/5.0 (compatible; people-finder/0.1)"
 MAX_BYTES = 2_000_000
+MAX_TITLE = 300
 MAX_REDIRECTS = 5
 MAX_GITHUB = 3
 PAGE_TIMEOUT = 10.0
@@ -135,7 +139,7 @@ def profile_link(url: str) -> Link | None:
     path = parts.path.rstrip("/")
     if on_host(url, ("facebook.com",)) and path == "/profile.php":
         ids = parse_qs(parts.query).get("id")
-        if not ids:
+        if not ids or not (ids[0].isascii() and ids[0].isdigit()):
             return None
         return Link("facebook", f"https://www.facebook.com/profile.php?id={ids[0]}", ids[0])
     for host, platform, pattern in _PATTERNS:
@@ -258,21 +262,87 @@ def _data_links(reader: _Reader) -> list[Link]:
     return [link for link in found if not link.handle.endswith(".js")]
 
 
-def _is_public(url: str) -> bool:
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        return False
+def _public_address(host: str, port: int) -> str | None:
+    """Where a host is, unless any answer is this machine or network: hosts come from the web."""
     try:
-        found = socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM)
+        found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError:
-        return False
-    # Page addresses come from the open web, so they must not reach this machine or network.
-    return bool(found) and all(ipaddress.ip_address(f[4][0]).is_global for f in found)
+        return None
+    addresses = [str(f[4][0]) for f in found]
+    if not all(ipaddress.ip_address(a).is_global for a in addresses):
+        return None
+    return min(addresses, key=lambda a: ":" in a, default=None)  # not every network has IPv6
+
+
+class _Timed(httpcore.NetworkStream):
+    """A connection that ends at the deadline. A timeout alone starts again with every byte."""
+
+    def __init__(self, stream: httpcore.NetworkStream, deadline: float) -> None:
+        self._stream, self._deadline = stream, deadline
+
+    def _left(self, timeout: float | None) -> float:
+        left = self._deadline - time.monotonic()
+        if left <= 0:
+            raise httpcore.ReadTimeout("the page took too long")
+        return left if timeout is None else min(left, timeout)
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        return self._stream.read(max_bytes, self._left(timeout))
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        self._stream.write(buffer, self._left(timeout))
+
+    def close(self) -> None:
+        self._stream.close()
+
+    def start_tls(
+        self,
+        ssl_context: ssl.SSLContext,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore.NetworkStream:
+        secure = self._stream.start_tls(ssl_context, server_hostname, self._left(timeout))
+        return _Timed(secure, self._deadline)
+
+    def get_extra_info(self, info: str) -> Any:
+        return self._stream.get_extra_info(info)
+
+
+class _PublicOnly(httpcore.SyncBackend):
+    """Connects to the very address that was checked, so a name cannot change its answer between."""
+
+    def __init__(self, deadline: float) -> None:
+        self._deadline = deadline
+
+    def connect_tcp(
+        self, host: str, port: int, *args: Any, **kwargs: Any
+    ) -> httpcore.NetworkStream:
+        address = _public_address(host, port)
+        if address is None:
+            raise httpcore.ConnectError("not a public address")
+        return _Timed(super().connect_tcp(address, port, *args, **kwargs), self._deadline)
+
+
+def _body(resp: httpx.Response, deadline: float) -> bytes | None:
+    """At most MAX_BYTES, unpacked here because a small packed page can unfold into gigabytes."""
+    packing = resp.headers.get("Content-Encoding", "identity").strip().lower()
+    if packing not in ("identity", "gzip"):
+        return None
+    unpack = zlib.decompressobj(zlib.MAX_WBITS | 16) if packing == "gzip" else None
+    body = b""
+    for raw in resp.iter_raw():
+        body += unpack.decompress(raw, MAX_BYTES - len(body) + 1) if unpack else raw
+        if time.monotonic() > deadline:
+            log.info("page not read: too slow")
+            return None
+        if len(body) > MAX_BYTES:
+            break
+    return body[:MAX_BYTES]
 
 
 def read_page(url: str, html: str) -> Page:
     reader = _read(html)
-    title, heading = ("".join(x[:1]) for x in (reader.titles, reader.headings))
+    title, heading = ("".join(x[:1])[:MAX_TITLE] for x in (reader.titles, reader.headings))
     lines = (" ".join(t.split()) for t in "".join(reader.text).split("\n"))
     text = "\n".join(filter(None, lines))
     return Page(url, " ".join(title.split()), text, html, " ".join(heading.split()))
@@ -282,12 +352,19 @@ def fetch_page(url: str) -> Page | None:
     """One public HTML page, or None when it is refused, unreadable, or not a web page."""
     current = url if "://" in url else f"https://{url}"
     deadline = time.monotonic() + PAGE_DEADLINE
+    transport = httpx.HTTPTransport()
+    transport._pool._network_backend = _PublicOnly(deadline)  # httpx has no public option for it
+    headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"}
     try:
-        with httpx.Client(timeout=PAGE_TIMEOUT, headers={"User-Agent": USER_AGENT}) as client:
+        with httpx.Client(transport=transport, timeout=PAGE_TIMEOUT, headers=headers) as client:
             for _ in range(MAX_REDIRECTS):
                 if time.monotonic() > deadline:
                     return None
-                if on_host(current, NO_FETCH) or not _is_public(current):
+                url_read = httpx.URL(current)
+                current = str(url_read)  # with the host spelled as it is connected to
+                if url_read.scheme not in ("http", "https") or on_host(current, NO_FETCH):
+                    return None
+                if _public_address(url_read.host, url_read.port or 443) is None:
                     return None
                 with client.stream("GET", current) as resp:
                     if resp.is_redirect:
@@ -296,17 +373,12 @@ def fetch_page(url: str) -> Page | None:
                     kind = resp.headers.get("Content-Type", "")
                     if resp.status_code != 200 or "html" not in kind:
                         return None
-                    body = b""
-                    for chunk in resp.iter_bytes():
-                        body += chunk
-                        if time.monotonic() > deadline:
-                            log.info("page not read: too slow")
-                            return None
-                        if len(body) > MAX_BYTES:
-                            break
+                    body = _body(resp, deadline)
+                    if body is None:
+                        return None
                     html = body.decode(resp.encoding or "utf-8", errors="replace")
                     return read_page(current, html)
-    except (httpx.HTTPError, httpx.InvalidURL, ValueError, LookupError) as exc:
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError, LookupError, zlib.error) as exc:
         log.info("page not read: %s", type(exc).__name__)
     return None
 

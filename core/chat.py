@@ -1,7 +1,7 @@
 """The search and profile of the local page, shaped for a conversation with Claude.
 
 People found are remembered only in this process, so a follow-up can name one by `id` without
-repeating what is known. Nothing is saved, and closing the session forgets them.
+repeating what is known. Nothing is saved here; Claude Code keeps its own transcript of the chat.
 """
 
 from __future__ import annotations
@@ -115,6 +115,8 @@ def search_people(
     if like and (person := _recall(like)):
         like = ", ".join(filter(None, (person["headline"], person["location"])))
         names.append(person["name"])
+    elif like and (declined := refusal(like)):
+        return {"looked_for": [], "declined": declined, "people": []}
     found = search(description.strip(), like=like or None, exclude=names)
     return {
         "looked_for": found["traits"],

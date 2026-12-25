@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import time
 from typing import Any
 
 import pytest
@@ -98,6 +99,13 @@ def test_an_unusual_line_break_in_a_result_does_not_lose_the_answer(
     lines = _stream(structured_output={"ok": title}).replace("\\u2028", "\u2028")
     _fake(monkeypatch, lines.replace("\\u0085", "\u0085"))
     assert run_claude("x", {}, model="sonnet", web=True)[0] == {"ok": title}
+
+
+def test_one_endless_word_in_a_result_is_read_quickly(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake(monkeypatch, _stream(*_tool("WebSearch", "a" * 100_000), structured_output={}))
+    started = time.perf_counter()
+    run_claude("x", {}, model="sonnet", web=True)
+    assert time.perf_counter() - started < 2
 
 
 def test_failures_say_what_went_wrong(monkeypatch: pytest.MonkeyPatch) -> None:

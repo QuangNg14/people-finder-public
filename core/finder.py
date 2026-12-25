@@ -599,7 +599,8 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
                 continue
             check = same_person(name, pages[i["url"]], site=website, org=org, aliases=aliases)
             if check != "absent":
-                items.append(i | {"title": scrub(i["title"]), "check": check})
+                shown = {"title": scrub(i["title"]), "date": scrub(i["date"]), "check": check}
+                items.append(i | shown)
         return items, found["website"], found["profiles"]
 
     progress("Looking for talks, podcasts, videos, and articles")

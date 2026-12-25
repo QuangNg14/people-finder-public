@@ -165,7 +165,7 @@ class GitHub(BaseSource):
             self.name,
             f"{API}/users/{quote(login, safe='')}/social_accounts",
             headers=self._headers(),
-            ttl=TTL_PROFILE,
+            ttl=0,  # a link can be a phone number, as on Zalo and WhatsApp
         ).json()
         return [str(a["url"]) for a in data if a.get("url")] if isinstance(data, list) else []
 

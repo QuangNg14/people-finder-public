@@ -16,7 +16,9 @@ from core.evidence import (
     same_person,
     scrub,
 )
+from core.links import read_page
 
+SITE = "https://example.org/team"
 FILLER = "nothing to see in this sentence, it only makes the page long enough. " * 40
 QUOTE = "co-founder of Example Tools"
 
@@ -282,6 +284,25 @@ def test_a_second_tie_confirms_content() -> None:
     assert same_person("Lan Example", page, site="https://lanx.example.net/", org="") == "checked"
     post = Page("https://blog.lanexample.com/post", "Notes", FILLER, "")
     assert same_person("Lan Example", post, site="https://lanexample.com/", org="") == "checked"
+
+
+@pytest.mark.parametrize(
+    "title", ["Lan Example,", "Lan Example, (CEO)", "Lan Example, \u521b\u59cb\u4eba"]
+)
+def test_a_title_with_nothing_readable_after_a_comma_is_fine(title: str) -> None:
+    page = read_page(SITE, f"<title>{title}</title><p>Lan Example is {QUOTE}. {FILLER}</p>")
+    assert check_evidence("Lan Example", QUOTE, page) == "checked"
+
+
+@pytest.mark.parametrize("html", [
+    "<p>" + "The " * 100_000,
+    "<title>" + "Lan Example " * 4_000 + "</title>",
+    "<h1>" + "Lan Example " * 4_000 + "</h1>",
+])  # fmt: skip
+def test_a_hostile_page_is_read_quickly(html: str) -> None:
+    started = time.perf_counter()
+    check_evidence("Lan Example", QUOTE, read_page(SITE, f"{html}<p>Lan Example is {QUOTE}.</p>"))
+    assert time.perf_counter() - started < 5
 
 
 def test_a_repetitive_page_is_read_quickly() -> None:
