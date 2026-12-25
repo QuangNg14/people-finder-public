@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import threading
 import time
 from collections import deque
@@ -19,11 +20,15 @@ import httpx
 from core.cache import TTL_SEARCH, Cache
 from core.config import cache_path
 
+# At INFO httpx logs every address, and some sources take their key in it.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
 USER_AGENT = "people-finder/0.1 (+https://github.com/QuangNg14/people-finder)"
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 SECRET_PARAMS = frozenset({"key", "api_key", "apikey", "token"})
 # Contact fields no source reads. They are dropped before a response is cached or returned.
 CONTACT_FIELDS = frozenset({"email", "phone", "phone_number"})
+EXTRA_TIMEOUT = 10.0  # seconds, for a call made with `once`
 MAX_RETRY_AFTER = 30.0
 
 # (max requests, window seconds) per source. iTunes and GDELT are throttled by their operators.
@@ -157,8 +162,11 @@ class HttpClient:
         json_body: Any,
         headers: Mapping[str, str] | None = None,
         ttl: int = TTL_SEARCH,
+        once: bool = False,
     ) -> HttpResult:
-        return self.request(source, "POST", url, json_body=json_body, headers=headers, ttl=ttl)
+        return self.request(
+            source, "POST", url, json_body=json_body, headers=headers, ttl=ttl, once=once
+        )
 
     def request(
         self,
@@ -170,6 +178,7 @@ class HttpClient:
         json_body: Any = None,
         headers: Mapping[str, str] | None = None,
         ttl: int = TTL_SEARCH,
+        once: bool = False,  # for an extra that is not worth waiting for
     ) -> HttpResult:
         # Headers are excluded from the key: they carry credentials and per-call timestamps.
         key = cache_key(source, method, url, params, json_body)
@@ -179,19 +188,22 @@ class HttpClient:
 
         last_status: int | None = None
         last_error = "no attempt made"
-        for attempt in range(self.max_retries + 1):
+        retries = 0 if once else self.max_retries
+        for attempt in range(retries + 1):
             delay = self.backoff_base * (2**attempt)
             self._throttle.wait(source, self._sleep)
             try:
                 resp = self._client.request(
-                    method, url, params=params, json=json_body, headers=dict(headers or {})
-                )
+                    method, url, params=params, json=json_body, headers=dict(headers or {}),
+                    timeout=EXTRA_TIMEOUT if once else httpx.USE_CLIENT_DEFAULT,
+                )  # fmt: skip
             except httpx.HTTPError as exc:
                 last_status, last_error = None, type(exc).__name__
             else:
                 if 200 <= resp.status_code < 300:
                     content = _without_contact_fields(resp.content)
-                    self.cache.put(key, source, content, resp.status_code, ttl)
+                    if ttl:  # 0 means read it and keep nothing
+                        self.cache.put(key, source, content, resp.status_code, ttl)
                     return HttpResult(resp.status_code, content, from_cache=False, stale=False)
                 last_status, last_error = resp.status_code, f"HTTP {resp.status_code}"
                 if resp.status_code == 429:
@@ -203,7 +215,7 @@ class HttpClient:
                 delay = max(delay, _retry_after(resp) or 0.0)
                 if delay > MAX_RETRY_AFTER:
                     break  # retrying sooner than asked can get the key blocked
-            if attempt < self.max_retries:
+            if attempt < retries:
                 self._sleep(delay)
         raise SourceError(source, last_error, last_status)
 

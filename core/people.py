@@ -77,6 +77,11 @@ COUNTRIES = {
     "de": "germany", "fr": "france", "mx": "mexico", "br": "brazil", "ng": "nigeria",
 }  # fmt: skip
 
+# Cities that free-text profiles often list without the country.
+CITY_COUNTRIES = dict.fromkeys(
+    ("hanoi", "ho chi minh", "da nang", "hai phong", "can tho", "nha trang"), "vietnam"
+)
+
 
 def _clean(values: Iterable[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(" ".join(v.split()) for v in values if fold(v)))
@@ -435,6 +440,8 @@ def _in_place(f: _Fact, place: str) -> Status:
     if want in parts and want not in US_STATES:
         return "met"
     if want == COUNTRIES.get(f.country) or want == f.country:
+        return "met"
+    if not f.country and not f.region and want == CITY_COUNTRIES.get(city):
         return "met"
     return "unknown"
 

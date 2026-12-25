@@ -1,4 +1,4 @@
-"""CLI: `uv run python -m core <dossier|discover|people|handle|page|whats-new|sources>`."""
+"""CLI: `uv run python -m core <dossier|discover|people|handle|page|whats-new|sources|serve>`."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from core.api import (
     whats_new_from_file,
     whats_new_json,
 )
+from core.server import PORT, serve
 
 PEOPLE_FLAGS = ("school", "field", "employer", "location", "background", "keyword")
 IDENTIFIER_FLAGS = ("openalex", "semantic_scholar", "github", "youtube_channel")
@@ -70,7 +71,13 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("sources", help="list sources and key status")
 
+    p_serve = sub.add_parser("serve", help="the local page: describe people, get cards")
+    p_serve.add_argument("--port", type=int, default=PORT)
+
     args = parser.parse_args(argv)
+    if args.cmd == "serve":
+        serve(args.port)
+        return 0
     if args.cmd == "page":
         text = footprint_page_text(args.person, args.org, args.location, args.limit)
         if args.out:
