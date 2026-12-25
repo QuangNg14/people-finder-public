@@ -102,9 +102,10 @@ def test_an_unusual_line_break_in_a_result_does_not_lose_the_answer(
 
 
 def test_one_endless_word_in_a_result_is_read_quickly(monkeypatch: pytest.MonkeyPatch) -> None:
-    _fake(monkeypatch, _stream(*_tool("WebSearch", "a" * 100_000), structured_output={}))
     started = time.perf_counter()
-    run_claude("x", {}, model="sonnet", web=True)
+    for text in ("a" * 100_000, "a." * 50_000):
+        _fake(monkeypatch, _stream(*_tool("WebSearch", text), structured_output={}))
+        run_claude("x", {}, model="sonnet", web=True)
     assert time.perf_counter() - started < 2
 
 

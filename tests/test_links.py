@@ -11,6 +11,7 @@ import zlib
 from collections.abc import Iterator
 from typing import Any
 
+import httpcore
 import httpx
 import pytest
 import respx
@@ -243,6 +244,7 @@ def test_a_packed_page_cannot_fill_memory_or_run_forever(monkeypatch: pytest.Mon
         ("gzip", bomb, MAX_BYTES),
         ("gzip, gzip", gzip.compress(bomb), None),
         ("gzip", _empty_blocks(), None),
+        ("gzip", _page_then_noise(), 11),
         ("gzip", gzip.compress(b"<p>fine</p>"), 11),
     ]
     monkeypatch.setattr("core.links.PAGE_DEADLINE", 0.5)
@@ -253,6 +255,56 @@ def test_a_packed_page_cannot_fill_memory_or_run_forever(monkeypatch: pytest.Mon
             router.get(SITE).mock(return_value=httpx.Response(200, headers=headers, stream=stream))
             page = fetch_page(SITE)
         assert (len(page.html) if page else None) == size
+
+
+def _page_then_noise() -> Iterator[bytes]:
+    yield gzip.compress(b"<p>fine</p>")
+    while True:
+        yield b"x" * 1000
+
+
+@pytest.mark.parametrize("coding", ["none", "utf-8", "", "identity"])
+def test_a_wrong_packing_name_on_a_plain_page_is_ignored(coding: str) -> None:
+    headers = {"Content-Type": "text/html", "Content-Encoding": coding}
+    with respx.mock(assert_all_called=False) as router:
+        router.get(SITE).mock(
+            return_value=httpx.Response(
+                200, headers=headers, stream=httpx.ByteStream(b"<p>fine</p>")
+            )
+        )
+        page = fetch_page(SITE)
+    assert page is not None and page.text == "fine"
+
+
+def test_a_site_on_an_accented_domain_is_still_theirs() -> None:
+    site = "https://nguy\u1ec5nlan.example/"
+    html = '<title>Trang ch\u1ee7</title><a href="https://www.instagram.com/nguyenlan">ig</a>'
+    with respx.mock(assert_all_called=False) as router:
+        router.route().mock(return_value=httpx.Response(200, html=html))
+        found = collect_links("Nguy\u1ec5n Lan", site, [])
+    assert [(x.platform, x.basis) for x in found] == [("instagram", "own")]
+
+
+def test_a_host_with_one_private_answer_is_refused_and_a_dead_address_is_passed_over(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answers = ["93.184.216.34", "93.184.216.35"]
+    tried: list[str] = []
+
+    def resolve(*_: Any, **__: Any) -> list[Any]:
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, 80)) for a in answers]
+
+    def connect(_: Any, host: str, *__: Any, **___: Any) -> Any:
+        tried.append(host)
+        raise httpcore.ConnectError("nobody home")
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", connect)
+    assert fetch_page("http://two.example/") is None
+    assert tried == answers
+    answers.append("10.0.0.1")
+    assert fetch_page("http://two.example/") is None
+    assert len(tried) == 2
 
 
 class _Stream(httpx.SyncByteStream):
@@ -287,7 +339,7 @@ def local_server() -> Iterator[tuple[int, list[bytes]]]:
 def test_headers_that_never_end_are_given_up(
     monkeypatch: pytest.MonkeyPatch, local_server: tuple[int, list[bytes]]
 ) -> None:
-    monkeypatch.setattr("core.links._public_address", lambda *_: "127.0.0.1")
+    monkeypatch.setattr("core.links._public_addresses", lambda *_: ["127.0.0.1"])
     monkeypatch.setattr("core.links.PAGE_DEADLINE", 0.3)
     started = time.monotonic()
     assert fetch_page(f"http://slow.example:{local_server[0]}/") is None
@@ -502,7 +554,13 @@ def test_a_site_with_another_linkedin_may_be_a_namesakes(searched: str, basis: s
         router.get(SITE).mock(return_value=httpx.Response(200, html=html))
         router.get(api).mock(
             return_value=httpx.Response(
-                200, json={"login": "lanexample", "name": "Lan Example", "blog": SITE}
+                200,
+                json={
+                    "login": "lanexample",
+                    "name": "Lan Example",
+                    "blog": SITE,
+                    "html_url": "https://github.com/lanexample",
+                },
             )
         )
         router.get(f"{api}/social_accounts").mock(return_value=httpx.Response(200, json=[]))

@@ -79,6 +79,8 @@ _ADDRESS = frozenset(
         "th\u1ea7y",
     )
 )
+# Before a form of address these make it a group: "cac ban" (all of you), "tre em" (children).
+_GROUP = _set("cac nhung tre anh chi")
 _FAMILY = _set(
     "nguyen tran le pham hoang huynh phan vu vo dang bui do ho ngo duong ly dinh dao doan truong "
     "trinh mai cao ta luong luu to ha lam thai chau quach vuong phung kieu"
@@ -330,7 +332,8 @@ def _others(words: list[_Word], own: frozenset[str]) -> list[int]:
             found.add(i)
         # "anh Tuan" in the middle of a sentence is someone, also with one name only.
         given = words[i + 1]
-        address = unicodedata.normalize("NFC", words[i].raw) in _ADDRESS
+        group = i > 0 and _joined(words[i].gap) and words[i - 1].folded in _GROUP
+        address = unicodedata.normalize("NFC", words[i].raw) in _ADDRESS and not group
         named = given.capital and _joined(given.gap)
         if address and named and given.folded not in own | _JOB | _PAGE:
             found.add(i)
@@ -508,7 +511,8 @@ def check_evidence(name: str, quote: str, page: Page | None, aliases: Sequence[s
     mine = [f for f in _find_name(name, words) if f.clean]
     # "Anh Lan Example" starts one word before the name that was found in it.
     addressed = {f.start - 1 for f in mine if f.polite}
-    others = [i for i in _others(words, frozenset(fold(name).split())) if i not in addressed]
+    own = frozenset(fold(" ".join((name, *aliases))).split())
+    others = [i for i in _others(words, own) if i not in addressed]
     about = is_about(name, page)
     theirs = any(_belongs(words, mine, others, i, i + size, about) for i in starts)
     return "checked" if theirs else "page"

@@ -362,6 +362,12 @@ def test_a_phone_after_a_date_is_still_removed() -> None:
             "ch\u1ee7 Orbit Labs, c\u00f3 Orbit Labs t\u1eeb 2015",
         ),
         (
+            "Kai V\u00ed D\u1ee5",  # "fellow Vietnamese", "children", and "folks" name nobody
+            "Kai V\u00ed D\u1ee5 gi\u00fap c\u00e1c b\u1ea1n IT, tr\u1ebb em Hu\u1ebf, "
+            "anh em Tech, s\u00e1ng l\u1eadp Orbit Labs.",
+            "s\u00e1ng l\u1eadp Orbit Labs",
+        ),
+        (
             "Kai V\u00ed D\u1ee5",
             "Kai V\u00ed D\u1ee5 l\u00e0 MC. Sau \u0111\u00f3 anh Kai m\u1edf Orbit Labs.",
             "anh Kai m\u1edf Orbit Labs",
@@ -417,3 +423,10 @@ def test_a_phone_written_like_an_amount_is_removed_after_a_contact_word() -> Non
     assert scrub("Zalo 903.456.789") == "Zalo"
     assert scrub("raised 903.456.789 dong") == "raised 903.456.789 dong"
     assert scrub("from 01/2015 - 06/2019") == "from 01/2015 - 06/2019"
+
+
+def test_a_form_of_address_with_their_nickname_is_them() -> None:
+    page = _page(
+        f"Kai V\u00ed D\u1ee5 l\u00e0 MC, sau \u0111\u00f3 anh Tony l\u00e0 {QUOTE}. {FILLER}"
+    )
+    assert check_evidence("Kai V\u00ed D\u1ee5", QUOTE, page, aliases=["Tony"]) == "checked"

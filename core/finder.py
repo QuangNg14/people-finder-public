@@ -195,6 +195,11 @@ def _known_by(raw: dict[str, Any]) -> dict[str, set[str]]:
     return out
 
 
+def _own_keys(urls: Iterable[str]) -> set[str]:
+    """Pages that can tie two entries together. A show has many guests, so it cannot."""
+    return {key for key in _keys(urls) if not key.startswith("podcast:")}
+
+
 def _linkedin(urls: Iterable[str]) -> set[str]:
     return {key for key in _keys(urls) if key.startswith("linkedin:")}
 
@@ -215,7 +220,7 @@ def _same_candidate(a: dict[str, Any], b: dict[str, Any]) -> bool:
         return False
     if any(_named_after(k, x, a["name"]) for k in both for x in one[k] & two[k]):
         return True  # it is theirs, however each page writes their employer
-    pages = [_keys([r["website"], *r["profiles"], *_cited(r)]) for r in (a, b)]
+    pages = [_own_keys([r["website"], *r["profiles"], *_cited(r)]) for r in (a, b)]
     orgs = a["organization"], b["organization"]
     same_org = _spelled(orgs[0]) == _spelled(orgs[1]) or org_named(*orgs) or org_named(*orgs[::-1])
     other_org = all(orgs) and not same_org
@@ -367,7 +372,7 @@ def _marks(p: dict[str, Any]) -> set[str]:
     """What identifies this person beyond a name. A university's or employer's host does not."""
     domain = personal_domain(p["website"])
     own = {domain} if domain and _named_after("site", domain, p["name"]) else set()
-    return own | _keys([p["website"], *p["profiles"], *p["listed"]])
+    return own | _own_keys([p["website"], *p["profiles"], *p["listed"]])
 
 
 def _combine(web: list[dict[str, Any]], registry: list[dict[str, Any]]) -> list[dict[str, Any]]:

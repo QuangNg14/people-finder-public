@@ -390,6 +390,7 @@ def test_registry_people_and_web_people_with_one_shared_link_are_one_person(
     [
         ("Lan Example", "https://people.example.edu/faculty/lan-example"),  # one host, two pages
         ("Minh Sample", "https://people.example.edu/staff/lan-example-2"),  # one page, two names
+        ("Lan Example", "https://podcasts.apple.com/us/podcast/talks/id5"),  # guests of one show
     ],
 )
 def test_a_registry_person_needs_the_same_name_and_the_same_page(
@@ -403,7 +404,10 @@ def test_a_registry_person_needs_the_same_name_and_the_same_page(
         hit(S.ORCID, "https://orcid.org/0000-0002-1825-0097", name, orcid="0000-0002-1825-0097",
             employment=[job], links=[listed])
     ]  # fmt: skip
-    world["people"] = [_candidate("L\u00e2n Example", "co-founder of Example Tools", website=page)]
+    show = ["https://podcasts.apple.com/vn/podcast/talks/id5"]
+    world["people"] = [
+        _candidate("L\u00e2n Example", "co-founder of Example Tools", website=page, profiles=show)
+    ]
     world["pages"][TEAM] = _team("L\u00e2n Example is co-founder of Example Tools.")
     people = finder.search("x")["people"]
     assert sorted(p["name"] for p in people) == sorted(["L\u00e2n Example", name])
@@ -484,6 +488,7 @@ def test_one_failed_search_is_said_and_the_other_is_kept(world: dict[str, Any]) 
     "page",
     [
         "https://podcasts.apple.com/us/podcast/talks/id5?i=%d",
+        "https://podcasts.apple.com/us/podcast/talks-%d/id5",
         "https://www.facebook.com/permalink.php?story_fbid=%d&id=9",
     ],
 )

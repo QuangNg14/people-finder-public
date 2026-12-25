@@ -262,16 +262,23 @@ def _data_links(reader: _Reader) -> list[Link]:
     return [link for link in found if not link.handle.endswith(".js")]
 
 
-def _public_address(host: str, port: int) -> str | None:
-    """Where a host is, unless any answer is this machine or network: hosts come from the web."""
+def _public_addresses(host: str, port: int) -> list[str]:
+    """Where a host is. Nothing if any answer is this machine or network, as hosts are untrusted."""
     try:
         found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError:
-        return None
+        return []
     addresses = [str(f[4][0]) for f in found]
     if not all(ipaddress.ip_address(a).is_global for a in addresses):
-        return None
-    return min(addresses, key=lambda a: ":" in a, default=None)  # not every network has IPv6
+        return []
+    return sorted(addresses, key=lambda a: ":" in a)  # not every network has IPv6
+
+
+def _time_left(deadline: float, timeout: float | None) -> float:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise httpcore.ReadTimeout("the page took too long")
+    return left if timeout is None else min(left, timeout)
 
 
 class _Timed(httpcore.NetworkStream):
@@ -280,17 +287,11 @@ class _Timed(httpcore.NetworkStream):
     def __init__(self, stream: httpcore.NetworkStream, deadline: float) -> None:
         self._stream, self._deadline = stream, deadline
 
-    def _left(self, timeout: float | None) -> float:
-        left = self._deadline - time.monotonic()
-        if left <= 0:
-            raise httpcore.ReadTimeout("the page took too long")
-        return left if timeout is None else min(left, timeout)
-
     def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
-        return self._stream.read(max_bytes, self._left(timeout))
+        return self._stream.read(max_bytes, _time_left(self._deadline, timeout))
 
     def write(self, buffer: bytes, timeout: float | None = None) -> None:
-        self._stream.write(buffer, self._left(timeout))
+        self._stream.write(buffer, _time_left(self._deadline, timeout))
 
     def close(self) -> None:
         self._stream.close()
@@ -301,33 +302,41 @@ class _Timed(httpcore.NetworkStream):
         server_hostname: str | None = None,
         timeout: float | None = None,
     ) -> httpcore.NetworkStream:
-        secure = self._stream.start_tls(ssl_context, server_hostname, self._left(timeout))
-        return _Timed(secure, self._deadline)
+        left = _time_left(self._deadline, timeout)
+        return _Timed(self._stream.start_tls(ssl_context, server_hostname, left), self._deadline)
 
     def get_extra_info(self, info: str) -> Any:
         return self._stream.get_extra_info(info)
 
 
 class _PublicOnly(httpcore.SyncBackend):
-    """Connects to the very address that was checked, so a name cannot change its answer between."""
+    """Connects to the very addresses that were checked, so a name cannot change its answer."""
 
     def __init__(self, deadline: float) -> None:
         self._deadline = deadline
 
     def connect_tcp(
-        self, host: str, port: int, *args: Any, **kwargs: Any
+        self, host: str, port: int, timeout: float | None = None, *args: Any, **kwargs: Any
     ) -> httpcore.NetworkStream:
-        address = _public_address(host, port)
-        if address is None:
-            raise httpcore.ConnectError("not a public address")
-        return _Timed(super().connect_tcp(address, port, *args, **kwargs), self._deadline)
+        for address in _public_addresses(host, port):
+            left = _time_left(self._deadline, timeout)
+            try:
+                stream = super().connect_tcp(address, port, left, *args, **kwargs)
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                log.info("address not reached: %s", type(exc).__name__)
+                continue
+            return _Timed(stream, self._deadline)
+        raise httpcore.ConnectError("no public address answered")
+
+
+_PACKINGS = frozenset({"br", "compress", "deflate", "x-gzip", "zstd"})
 
 
 def _body(resp: httpx.Response, deadline: float) -> bytes | None:
     """At most MAX_BYTES, unpacked here because a small packed page can unfold into gigabytes."""
-    packing = resp.headers.get("Content-Encoding", "identity").strip().lower()
-    if packing not in ("identity", "gzip"):
-        return None
+    packing = resp.headers.get("Content-Encoding", "").strip().lower()
+    if "," in packing or packing in _PACKINGS:
+        return None  # only gzip was asked for; any other word, such as "utf-8", is a plain page
     unpack = zlib.decompressobj(zlib.MAX_WBITS | 16) if packing == "gzip" else None
     body = b""
     for raw in resp.iter_raw():
@@ -335,7 +344,7 @@ def _body(resp: httpx.Response, deadline: float) -> bytes | None:
         if time.monotonic() > deadline:
             log.info("page not read: too slow")
             return None
-        if len(body) > MAX_BYTES:
+        if len(body) > MAX_BYTES or (unpack and unpack.eof):
             break
     return body[:MAX_BYTES]
 
@@ -360,11 +369,11 @@ def fetch_page(url: str) -> Page | None:
             for _ in range(MAX_REDIRECTS):
                 if time.monotonic() > deadline:
                     return None
-                url_read = httpx.URL(current)
-                current = str(url_read)  # with the host spelled as it is connected to
-                if url_read.scheme not in ("http", "https") or on_host(current, NO_FETCH):
+                target = httpx.URL(current)
+                # As text, the target spells its host the way it is connected to.
+                if target.scheme not in ("http", "https") or on_host(str(target), NO_FETCH):
                     return None
-                if _public_address(url_read.host, url_read.port or 443) is None:
+                if not _public_addresses(target.raw_host.decode("ascii"), target.port or 443):
                     return None
                 with client.stream("GET", current) as resp:
                     if resp.is_redirect:
