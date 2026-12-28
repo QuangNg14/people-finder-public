@@ -26,7 +26,7 @@ def _page(url: str, body: str, title: str = NAME) -> str:
         (FACULTY, "<h3>Contact</h3><p>le2134@psych.example.edu</p>", "le2134@psych.example.edu"),
         (OWN, "<p>Get in touch: hello@lanexample.dev</p>", "hello@lanexample.dev"),
         (OWN, "<p>Liên hệ: lan@orbit.example</p>", "lan@orbit.example"),
-        (OWN, "<p>For work inquiries: lanexample@gmail.com</p>", "lanexample@gmail.com"),
+        (OWN, "<p>For work inquiries: lan_example@gmail.com</p>", "lan_example@gmail.com"),
         # A place or a unit with one of their names is not another person.
         (FACULTY, "<p>Example University</p><p>Example Lab</p><p>Email: lexample@example.edu</p>",
          "lexample@example.edu"),
@@ -43,7 +43,7 @@ def test_a_work_address_published_for_contact_is_shown(url: str, body: str, addr
 @pytest.mark.parametrize(
     ("why", "url", "body"),
     [
-        ("a private address", OWN, "<p>Email: lanexample@gmail.com</p>"),
+        ("a private address", OWN, "<p>Email: lan_example@gmail.com</p>"),
         ("nothing invites contact", FACULTY, "<p>Login lan.example@example.edu failed</p>"),
         ("a shared inbox", FACULTY, "<p>Email: info@example.edu</p>"),
         ("a colleague", FACULTY, "<p>Email: minh.sample@example.edu</p>"),
