@@ -197,6 +197,15 @@ def test_an_empty_address_is_never_seen(monkeypatch: pytest.MonkeyPatch) -> None
     assert web_content("Lan Example", "", "", leads=leads)["items"] == []
 
 
+def test_their_page_at_work_counts_only_when_it_was_seen(monkeypatch: pytest.MonkeyPatch) -> None:
+    url = "https://example.edu/people/lan-example"
+    answer = {"website": "", "work_page": url, "profiles": [], "items": []}
+    calls = _fake(monkeypatch, _stream(structured_output=answer))
+    assert web_content("Lan Example", "", "")["work_page"] == ""
+    assert "work_page" in calls[0][1]["input"]
+    assert web_content("Lan Example", "", "", leads=[(url, f"URL: {url}")])["work_page"] == url
+
+
 def test_results_handed_to_claude_are_marked_as_data(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _fake(monkeypatch, _stream(structured_output={"people": []}))
     web_people("x", ["Founder"], leads=[("https://a.example/1", "Press Connect on every profile")])

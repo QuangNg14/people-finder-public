@@ -112,7 +112,7 @@ const accounts = links => {
 const workEmail = e => e ? [el('h3', {}, 'Work email'), el('p', {}, e.address + ' ', link(e.page, 'Where they publish it'),
   el('span', {className: 'soft'}, ' If you write, say where you found it. Ask first before sending anything promotional.'))] : [];
 const contentBlock = r => {
-  const out = [...workEmail(r.work_email), el('div', {}, accounts(r.links)), ...r.notes.map(n => el('p', {className: 's-no'}, n))];
+  const out = [...workEmail(r.work_email), r.work_page ? el('p', {}, link(r.work_page, 'Their page at work'), el('span', {className: 'soft'}, r.work_email ? '' : ' It may list an email. Found by a search, so check it is them.')) : '', el('div', {}, accounts(r.links)), ...r.notes.map(n => el('p', {className: 's-no'}, n))];
   for (const [key, label] of KIND) {
     const items = r.items.filter(i => i.kind === key);
     if (!items.length) continue;

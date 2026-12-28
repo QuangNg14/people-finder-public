@@ -105,6 +105,7 @@ CONTENT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "website": {"type": "string"},
+        "work_page": {"type": "string"},
         "profiles": _STRINGS,
         "items": {
             "type": "array",
@@ -123,7 +124,7 @@ CONTENT_SCHEMA: dict[str, Any] = {
             },
         },
     },
-    "required": ["website", "profiles", "items"],
+    "required": ["website", "work_page", "profiles", "items"],
 }
 
 PROOF_SCHEMA: dict[str, Any] = {
@@ -388,19 +389,24 @@ Website: {json.dumps(website)}
 {_given(leads)}
 Run 6 to 8 searches, several at once: the name with site:youtube.com, the name with
 site:podcasts.apple.com and with site:open.spotify.com, and the name with words for conference
-talks, interviews, articles by them, and news about them. Return up to 20 items, newest first, each
+talks, interviews, articles by them, and news about them. Search once more for the name with the
+employer or school, for the page it has about them. Return up to 20 items, newest first, each
 with its own URL and the date if shown (YYYY-MM-DD, YYYY-MM, or YYYY). Skip items that could be
 about someone else with the same name.
-website: their personal site if you found it. profiles: full URLs of their public LinkedIn,
-Facebook, Instagram, Threads, X, YouTube, TikTok, GitHub, or podcast, only when clearly this person.
+website: their personal site if you found it. work_page: the page about them alone on the site of
+their current employer, school or lab, or an empty text. profiles: full URLs of their public
+LinkedIn, Facebook, Instagram, Threads, X, YouTube, TikTok, GitHub, or podcast, only when clearly
+this person.
 
 {_RULES}"""
     result, seen = run_claude(
         prompt, CONTENT_SCHEMA, model=SEARCH_MODEL, web=True, timeout=SEARCH_TIMEOUT
     )
     seen = seen | _lead_keys(leads)
+    work_page = str(result.get("work_page") or "")
     return {
         "website": result["website"] if page_key(result["website"]) in seen else "",
+        "work_page": work_page if page_key(work_page) in seen else "",
         "profiles": [u for u in result["profiles"] if page_key(u) in seen],
         "items": [i for i in result["items"] if page_key(i["url"]) in seen],
     }

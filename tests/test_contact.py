@@ -27,6 +27,12 @@ def _page(url: str, body: str, title: str = NAME) -> str:
         (OWN, "<p>Get in touch: hello@lanexample.dev</p>", "hello@lanexample.dev"),
         (OWN, "<p>Liên hệ: lan@orbit.example</p>", "lan@orbit.example"),
         (OWN, "<p>For work inquiries: lanexample@gmail.com</p>", "lanexample@gmail.com"),
+        # A place or a unit with one of their names is not another person.
+        (FACULTY, "<p>Example University</p><p>Example Lab</p><p>Email: lexample@example.edu</p>",
+         "lexample@example.edu"),
+        # Someone far from the address may share a name with them.
+        (FACULTY, "<p>Email: example@example.edu</p>" + "<p>A paper on memory.</p>" * 8
+         + "<p>Former student: Minh Example</p>", "example@example.edu"),
         (OWN, "<p>Please don't hesitate to email me: hi@lanexample.dev</p>", "hi@lanexample.dev"),
     ],
 )  # fmt: skip
@@ -51,6 +57,26 @@ def test_a_work_address_published_for_contact_is_shown(url: str, body: str, addr
         ("no cold email", OWN, "<p>Email: hi@lanexample.dev. No unsolicited messages.</p>"),
         ("asked not to, Vietnamese", OWN, "<p>Email: hi@lanexample.dev</p><p>Vui lòng không gửi "
          "email quảng cáo.</p>"),
+        ("sales, asked not to", OWN, "<p>Email: hi@lanexample.dev</p><p>Please do not send me "
+         "sales pitches by email.</p>"),
+        ("unsolicited", OWN, "<p>Email: hi@lanexample.dev</p><p>I don't respond to unsolicited "
+         "email.</p>"),
+        ("spam, Vietnamese", OWN, "<p>Email: hi@lanexample.dev</p><p>Vui lòng không spam.</p>"),
+        ("the platform's own address", "https://linktr.ee/lanexample",
+         "<p>Contact us: hello@linktr.ee</p>"),
+        ("the platform's own address", "https://lanexample.substack.com/",
+         "<p>Contact: info@substack.com</p>"),
+        ("someone with the same family name", FACULTY,
+         "<p>Lab contact: Prof. Minh Example, example@example.edu</p>"),
+        ("the same, on the line before", FACULTY,
+         "<p>Prof. Minh Example</p><p>Room 5</p><p>Email: example@example.edu</p>"),
+        ("the same, only as a link", FACULTY, "<a href='mailto:example@example.edu'>Write</a>"
+         + "<p>A paper on memory.</p>" * 8 + "<p>Lab head: Prof. Minh Example</p>"),
+        ("someone with the same given name", "https://orbit.example/team/lan-example",
+         "<p>Media contact: Tran Lan, lan@orbit.example</p>"),
+        ("a course with their initials", FACULTY,
+         "<p>Email the course staff: le101@example.edu</p>"),
+        ("a course, only as a link", FACULTY, "<a href='mailto:le101@example.edu'>Staff</a>"),
         ("written to stay unread", OWN, "<p>Email: hi [at] lanexample [dot] dev</p>"),
         ("only in a comment", OWN, "<!-- <a href='mailto:hi@lanexample.dev'>x</a> -->"),
         ("a phone", OWN, "<p>Contact: 0912 345 678</p>"),
@@ -74,3 +100,11 @@ def test_a_page_that_does_not_name_them_gives_nothing() -> None:
     page = read_page("https://orbit.example/team", "<title>Team</title><p>Email: lan@orbit.example")
     assert work_email(NAME, page) == ""
     assert work_email(NAME, None) == ""
+
+
+def test_a_middle_initial_is_still_the_same_person() -> None:
+    body = "<p>Lan T. Example studies memory.</p><p>Email: example@example.edu</p>"
+    body += "<p>The lab looks at how adults learn two languages.</p>" * 20
+    url = "https://example.edu/directory/17"
+    assert _page(url, body, "Lan T. Example | Department of Psychology") == "example@example.edu"
+    assert _page(url, body, "Minh T. Example | Department of Psychology") == ""

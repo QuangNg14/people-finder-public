@@ -363,6 +363,19 @@ def _others(
     return sorted(found)
 
 
+_UNITS = _set(
+    "lab laboratory university college institute school department center centre group hall"
+)
+
+
+def names_someone_with(part: str, name: str, text: str) -> bool:
+    """Someone else in the text shares this part of the name, as Wei Wang does with Minh Wang."""
+    words, own = _words(text), frozenset(fold(name).split())
+    others = set(_others(words, own))
+    runs = ({w.folded for w in words[i:end]} for i, end in _runs(words) if i in others)
+    return any(part in run and _UNITS.isdisjoint(run) for run in runs)
+
+
 def names_person(name: str, page: Page | None, aliases: Sequence[str] = ()) -> Check:
     """checked: the page names them. open: cannot tell from here. absent: it names someone else."""
     tokens = fold(name).split()
@@ -553,6 +566,8 @@ def excerpt(name: str, quote: str, page: Page, aliases: Sequence[str] = ()) -> s
 
 def _starts(quote: str, words: list[_Word]) -> list[int]:
     wanted = [w.folded for w in _words(quote)]
+    if not wanted:
+        return []
     return [
         i
         for i, w in enumerate(words)

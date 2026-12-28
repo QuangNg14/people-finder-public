@@ -55,6 +55,7 @@ def person_content(person: str, headline: str = "", website: str = "") -> dict[s
     """One person's talks, podcasts, videos, articles, papers, code, and further accounts.
 
     `work_email` is there only when they, their employer or a paper publish it for contact.
+    `work_page` is the page a search found about them at their employer, for the user to open.
 
     `person`: the `id` from search_people, which is best because it carries what is already known.
     For anyone else, their name, plus a headline and website to tell them from others with the same

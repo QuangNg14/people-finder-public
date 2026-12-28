@@ -30,6 +30,7 @@ from core.evidence import (
     handle_matches,
     is_about,
     names_agree,
+    names_person,
     same_person,
     scrub,
 )
@@ -676,6 +677,7 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
     org = str(person.get("organization") or "")
     notes: list[str] = []
     about_them: list[Page | None] = []
+    at_work: list[str] = []
 
     def from_web() -> tuple[list[dict[str, Any]], str, list[str]]:
         headline = str(person.get("headline") or "")
@@ -683,6 +685,10 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
         notes.extend(busy)
         found = web_content(name, headline, website, aliases, leads=leads)
         pages = _pages(i["url"] for i in found["items"])
+        for url, page in _pages([str(found.get("work_page") or "")]).items():
+            about_them.append(page)
+            if not page or names_person(name, page, aliases) != "absent":
+                at_work.append(url)
         items = []
         for i in found["items"]:
             if i["url"] not in pages:
@@ -738,6 +744,6 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
             unique.setdefault(key, item)
     ordered = sorted(unique.values(), key=lambda i: str(i["date"]), reverse=True)
     return {
-        "name": name, "website": website, "work_email": email, "links": links, "items": ordered,
-        "notes": notes,
+        "name": name, "website": website, "work_email": email, "work_page": "".join(at_work),
+        "links": links, "items": ordered, "notes": notes,
     }  # fmt: skip

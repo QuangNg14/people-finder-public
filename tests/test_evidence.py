@@ -494,3 +494,9 @@ def test_an_excerpt_shows_the_place_that_is_about_them() -> None:
 def test_an_excerpt_of_one_endless_line_stays_short() -> None:
     text = f"Lan Example is {QUOTE}. " + FILLER * 5
     assert len(excerpt("Lan Example", QUOTE, _page(text)).split()) < 250
+
+
+def test_a_quote_without_a_word_has_no_lines_and_does_not_fail() -> None:
+    page = Page("https://example.org", "Lan Example", "Lan Example founded Example Tools.", "")
+    for quote in ("", "\u2014", "\U0001f600"):
+        assert excerpt("Lan Example", quote, page) == ""

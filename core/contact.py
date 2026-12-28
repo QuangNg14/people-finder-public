@@ -9,11 +9,20 @@ with its page and never saved (D28).
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from urllib.parse import unquote, urlsplit
 
-from core.evidence import Page, handle_matches, is_about, is_own_site, names_person
+from core.evidence import (
+    HOSTED_SITES,
+    Page,
+    handle_matches,
+    is_about,
+    is_own_site,
+    names_person,
+    names_someone_with,
+)
 from core.links import hrefs, on_host
-from core.resolve import fold
+from core.resolve import fold, name_in_text
 
 _ADDRESS = re.compile(r"(?<![\w.+-])([\w.+-]+)@((?:[\w-]+\.)+[a-z]{2,})\b", re.IGNORECASE)
 _PRIVATE = re.compile(
@@ -32,17 +41,43 @@ _FOR_WORK = re.compile(
 )
 _CORRESPONDING = re.compile(r"correspond", re.IGNORECASE)
 _REFUSES = re.compile(
-    r"\b(?:do not|don['\u2019]t|never)\s+(?!hesitate)(?:\w+\s+){0,2}"
-    r"(?:contact|e-?mail|write|message)"
+    r"\b(?:do not|don['\u2019]t|never)\s+(?!hesitate|be shy|worry)(?:\w+\s+){0,5}"
+    r"(?:contact|e-?mail|write|message|spam)"
+    r"|\bno spam\b|\bunsolicited\b"
     r"|\bno\s+(?:unsolicited|cold|sales|recruit\w*)\b|\bnot accept\w*\s+(?:unsolicited|cold)\b"
     r"|(?:kh\u00f4ng|\u0111\u1eebng)\s+(?!ng\u1ea7n|ng\u1ea1i)(?:\w+\s+){0,2}"
-    r"(?:li\u00ean h\u1ec7|g\u1eedi (?:e-?mail|th\u01b0)|nh\u1eafn tin)",
+    r"(?:li\u00ean h\u1ec7|g\u1eedi (?:e-?mail|th\u01b0)|nh\u1eafn tin|spam)",
     re.IGNORECASE,
 )
 # Inboxes that mean the site's owner. Any other name at their domain may be a colleague.
 _OWNER = frozenset({"hello", "hi", "hey", "contact", "me", "mail", "email", "info", "work"})
 _GENERIC_ENDINGS = frozenset({"ac", "co", "com", "edu", "gov", "net", "org"})  # as in "edu.vn"
+# Words that label an address without saying whose it is.
+_LABELS = frozenset(
+    {
+        "e",
+        "mail",
+        "email",
+        "contact",
+        "address",
+        "office",
+        "room",
+        "phone",
+        "tel",
+        "work",
+        "at",
+        "or",
+    }
+)
+_MIDDLE_INITIAL = re.compile(r"(?<=[^\W\d_] )[A-Z]\.? +(?=[^\W\d_])")
 MIN_LOCAL = 3
+AROUND = 4  # lines
+
+
+def without_initials(page: Page) -> Page:
+    """Staff pages write "Lan T. Example" for the person everyone else calls Lan Example."""
+    title, text = (_MIDDLE_INITIAL.sub("", x) for x in (page.title, page.text))
+    return replace(page, title=title, text=text)
 
 
 def _organization(host: str) -> str:
@@ -75,20 +110,35 @@ def _is_their_address(name: str, local: str) -> bool:
     )
 
 
-def _offered(page: Page) -> list[tuple[str, str]]:
-    """Each address offered for contact, with the words that offer it."""
+def _may_be_another(name: str, local: str, words: str, around: str) -> bool:
+    """The address fits this name, and it could as well be someone else's, or a course's."""
+    before, _, line = _ADDRESS.sub("", words).rpartition("\n")
+    near = line if re.search(r"[^\W\d_]", line) else before
+    letters = re.sub(r"[^a-z]", "", fold(local))
+    parts = [t for t in fold(name).split() if len(t) >= MIN_LOCAL - 1 and t in letters]
+    if not parts:  # initials and a number, which is also how a course is named
+        said = re.findall(r"[^\W\d_]+", near.lower())
+        return not name_in_text(name, near) and (not said or not _LABELS.issuperset(said))
+    if len(parts) > 1 or names_someone_with(parts[0], name, near):
+        return len(parts) == 1
+    return not name_in_text(name, near) and names_someone_with(parts[0], name, around)
+
+
+def _offered(page: Page) -> list[tuple[str, str, str]]:
+    """Each address offered for contact, with the words that offer it and the lines around it."""
     lines = page.text.split("\n")
     out = []
     for i, line in enumerate(lines):
-        words = " ".join(lines[max(0, i - 1) : i + 1])
+        words = "\n".join(["", *lines][i : i + 2])
         if _INVITES.search(_ADDRESS.sub("", words)):
-            out += [(m[0], words) for m in _ADDRESS.finditer(line)]
+            around = "\n".join(lines[max(0, i - AROUND) : i + AROUND])
+            out += [(m[0], words, around) for m in _ADDRESS.finditer(line)]
     for href in hrefs(page.html):
-        if href.lower().startswith("mailto:") and (
-            m := _ADDRESS.fullmatch(unquote(href[len("mailto:") :].split("?")[0]).strip())
-        ):
-            near = next((words for address, words in out if address == m[0]), "")
-            out.append((m[0], near))
+        if not href.lower().startswith("mailto:"):
+            continue
+        m = _ADDRESS.fullmatch(unquote(href[len("mailto:") :].split("?")[0]).strip())
+        if m and m[0] not in [address for address, _, _ in out]:
+            out.append((m[0], "", page.text))  # a link alone does not say whose address it is
     return out
 
 
@@ -96,13 +146,18 @@ def work_email(name: str, page: Page | None) -> str:
     """The address this page gives for writing to this person at work, or nothing."""
     if page is None or on_host(page.url, ("github.com",)) or _REFUSES.search(page.text):
         return ""
+    page = without_initials(page)
     if names_person(name, page) != "checked":
         return ""
-    host = _organization(urlsplit(page.url).hostname or "")
+    # A site on a shared platform is not at an address of its own.
+    host = (
+        "" if on_host(page.url, HOSTED_SITES) else _organization(urlsplit(page.url).hostname or "")
+    )
     own, about = is_own_site(name, page), is_about(name, page)
-    for address, words in _offered(page):
+    for address, words, around in _offered(page):
         local, _, domain = address.partition("@")
-        theirs, here = _is_their_address(name, local), _organization(domain) == host
+        theirs = _is_their_address(name, local) and not _may_be_another(name, local, words, around)
+        here = _organization(domain) == host
         if _PRIVATE.fullmatch(domain) and not _FOR_WORK.search(words):
             continue
         if own:

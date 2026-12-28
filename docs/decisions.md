@@ -501,6 +501,9 @@ current and meant to be used.
 bar using them for unsolicited email), and addresses written so that programs cannot read them. Phone numbers
 stay removed.
 
+An address that fits a second person on the page is not shown. Many staff pages refuse programs; those are not
+read another way. The page is given as a link instead (`work_page`), for the owner to open.
+
 ---
 
 ## D29. Google is a link to click, and a school search ends with LinkedIn's Alumni filter

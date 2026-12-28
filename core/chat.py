@@ -85,17 +85,19 @@ def _accounts(links: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
 def _trait(t: dict[str, Any]) -> dict[str, Any]:
     if t["status"] == "unknown":
         return {"trait": t["label"], "status": "not found"}
+    # Only a met trait went through the second check, so only that may say "quote found" (D27).
+    check = "page" if t["check"] == "checked" and t["status"] != "met" else t["check"]
     return {
         "trait": t["label"],
         "status": t["status"],
-        "how_sure": HOW_SURE.get(t["check"], HOW_SURE["open"]),
+        "how_sure": HOW_SURE.get(check, HOW_SURE["open"]),
         "quote": t["evidence"],
         "page": t["source_url"],
     }
 
 
 def _email(found: dict[str, Any]) -> dict[str, Any]:
-    return {"work_email": found["work_email"]} if found.get("work_email") else {}
+    return {key: found[key] for key in ("work_email", "work_page") if found.get(key)}
 
 
 def _card(p: dict[str, Any]) -> dict[str, Any]:

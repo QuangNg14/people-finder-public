@@ -52,7 +52,7 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     def profile(person: dict[str, Any]) -> dict[str, Any]:
         calls.append(person)
         return {"name": person["name"], "website": "", "links": LAN["links"], "notes": [],
-                "work_email": person.get("work_email"),
+                "work_email": person.get("work_email"), "work_page": person.get("work_page"),
                 "items": [{"kind": "podcast", "title": "A talk", "url": "https://pod.example/1",
                            "date": "2026-01-02", "check": "open"}]}  # fmt: skip
 
@@ -233,3 +233,22 @@ def test_a_work_email_is_shown_only_when_there_is_one(
     (p,) = chat.search_people("founders in Hanoi")["people"]
     assert p["work_email"] == known
     assert chat.person_content(p["id"])["work_email"] == known
+
+
+def test_their_page_at_work_is_given_only_when_there_is_one(
+    asked: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (p,) = chat.search_people("founders in Hanoi")["people"]
+    assert "work_page" not in chat.person_content(p["id"])
+    monkeypatch.setitem(LAN, "work_page", "https://example.org/team/lan")
+    (p,) = chat.search_people("founders in Hanoi")["people"]
+    assert chat.person_content(p["id"])["work_page"] == "https://example.org/team/lan"
+
+
+@pytest.mark.parametrize("status", ["partial", "mismatch"])
+def test_only_a_met_trait_says_quote_found(status: str) -> None:
+    # The second check looks at met traits only, so the others may not borrow its words.
+    trait = {"label": "Based in Hanoi", "status": status, "check": "checked",
+             "evidence": "based in Hanoi", "source_url": "https://example.org"}  # fmt: skip
+    assert chat._trait(trait)["how_sure"] == chat.HOW_SURE["page"]
+    assert chat._trait(trait | {"status": "met"})["how_sure"] == "quote found"

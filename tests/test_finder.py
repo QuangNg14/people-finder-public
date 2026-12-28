@@ -1096,3 +1096,32 @@ def test_a_profile_keeps_the_work_email_the_search_found(
     monkeypatch.setattr(finder, "run_sources", lambda *_: [])
     known = {"address": EMAIL, "page": FACULTY}
     assert finder.profile({"name": "Lan Example", "work_email": known})["work_email"] == known
+
+
+def test_a_profile_looks_for_a_work_email_on_their_page_at_work(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = {"items": [], "website": "", "profiles": [], "work_page": FACULTY}
+    monkeypatch.setattr(finder, "web_content", lambda *_, **__: found)
+    monkeypatch.setattr(finder, "run_sources", lambda *_: [])
+    world["pages"][FACULTY] = _faculty()
+    r = finder.profile({"name": "Lan Example"})
+    assert r["work_email"] == {"address": EMAIL, "page": FACULTY}
+    assert r["website"] == ""  # their employer's page is not their own site
+    assert r["work_page"] == FACULTY
+
+
+def test_a_page_at_work_that_cannot_be_read_is_given_to_open(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = {"items": [], "website": "", "profiles": [], "work_page": FACULTY}
+    monkeypatch.setattr(finder, "web_content", lambda *_, **__: found)
+    monkeypatch.setattr(finder, "run_sources", lambda *_: [])
+    world["pages"][FACULTY] = None
+    r = finder.profile({"name": "Lan Example"})
+    assert (r["work_email"], r["work_page"]) == (None, FACULTY)
+    title = "Lan T. Example"
+    world["pages"][FACULTY] = Page(FACULTY, title, f"{title} studies memory. {FILLER}", "")
+    assert finder.profile({"name": "Lan Example"})["work_page"] == FACULTY
+    world["pages"][FACULTY] = Page(FACULTY, "Minh Sample", f"Minh Sample. {FILLER}", "")
+    assert finder.profile({"name": "Lan Example"})["work_page"] == ""  # it is about someone else

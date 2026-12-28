@@ -78,7 +78,8 @@ once they are up to two weeks old.
   to someone else, or found by a search. The first group is the safest; check the others.
 - A work email is shown when someone publishes it for contact: on their own site, on their employer's or
   school's page about them, or as a paper's corresponding author. It comes with that page and is never
-  saved (D28). Other emails and most phone numbers are removed from results. Home addresses are not:
+  saved (D28). When a search found their page at work, you get its link too, because many of those pages
+  refuse programs. Other emails and most phone numbers are removed from results. Home addresses are not:
   Claude is told to leave them out, but nothing in the code checks for one.
 - News and other content say "Check it is them" unless the page also names their site or organization.
 - This page never opens LinkedIn, Facebook, Instagram, Threads, X or TikTok (D24). Each card links to a
