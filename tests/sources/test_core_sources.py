@@ -69,6 +69,20 @@ def test_youtube(all_keys: None) -> None:
     assert hits[1].url == "https://www.youtube.com/watch?v=abc123"
 
 
+@respx.mock
+def test_a_youtube_video_has_a_readable_title_and_its_date(all_keys: None) -> None:
+    answer = load("youtube_search.json")
+    for item in answer["items"][:2]:
+        item["snippet"]["title"] = "Let&#39;s talk &quot;AI&quot; &amp; more"
+    respx.get("https://www.googleapis.com/youtube/v3/search").mock(
+        return_value=httpx.Response(200, json=answer)
+    )
+    channel, video = SOURCES[SourceName.YOUTUBE].search(Q)
+    assert channel.title == video.title == 'Let\'s talk "AI" & more'
+    assert video.payload["published"] == "2026-05-01T00:00:00Z"
+    assert "published" not in channel.payload  # the day a channel was made is not a publication
+
+
 def test_youtube_requires_key() -> None:
     assert SOURCES[SourceName.YOUTUBE].run(Q).status == "missing_key"
 
