@@ -18,6 +18,7 @@ from itertools import combinations
 from typing import Any
 
 from core.ask import ClaudeError, parse_description, proven_claims, web_content, web_people
+from core.contact import work_email
 from core.content import ContentRequest, fetch_content
 from core.engine import run_sources
 from core.evidence import (
@@ -153,6 +154,16 @@ def _pages(urls: Iterable[str]) -> dict[str, Page | None]:
         return dict(zip(unique, pool.map(fetch_page, unique), strict=True))
 
 
+def _work_email(names: Iterable[str], pages: Iterable[Page | None]) -> dict[str, str] | None:
+    """The first work email these pages offer, with its page. It is shown and never saved (D28)."""
+    names = tuple(names)
+    for page in filter(None, pages):
+        for name in names:
+            if address := work_email(name, page):
+                return {"address": address, "page": page.url}
+    return None
+
+
 def _unknown(label: str) -> dict[str, Any]:
     return {"label": label, "status": "unknown", "evidence": "", "source_url": None, "check": None}
 
@@ -173,6 +184,7 @@ def _person(name: str, traits: list[dict[str, Any]], **over: Any) -> dict[str, A
         "note": "",
         "location": "",
         "website": "",
+        "work_email": None,
         "profiles": [],
         "listed": {},
         "linked": {},
@@ -380,6 +392,7 @@ def _from_web(
         linked=linked,
         location=scrub(raw["location"]),
         website=own_website(raw["website"]),
+        work_email=_work_email(sorted(spellings), (pages[u] for u in sorted(proven))),
         profiles=[u for u in raw["profiles"] if profile_link(u)],
     )
 
@@ -662,6 +675,7 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
     aliases = [str(a) for a in person.get("aliases") or []]
     org = str(person.get("organization") or "")
     notes: list[str] = []
+    about_them: list[Page | None] = []
 
     def from_web() -> tuple[list[dict[str, Any]], str, list[str]]:
         headline = str(person.get("headline") or "")
@@ -674,6 +688,8 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
             if i["url"] not in pages:
                 continue
             check = same_person(name, pages[i["url"]], site=website, org=org, aliases=aliases)
+            if check == "checked":
+                about_them.append(pages[i["url"]])
             if check != "absent":
                 shown = {"title": scrub(i["title"]), "date": scrub(i["date"]), "check": check}
                 items.append(i | shown)
@@ -696,6 +712,9 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
 
     progress("Collecting their accounts")
     website = website or own_website(found_site)
+    email = person.get("work_email") or _work_email(
+        [name, *(person.get("spellings") or [])], [*_pages([website]).values(), *about_them]
+    )
     listed = dict(person.get("listed") or {})
     linked = dict(person.get("linked") or {})
     links = _links(
@@ -718,4 +737,7 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
         if key := page_key(item["url"]):
             unique.setdefault(key, item)
     ordered = sorted(unique.values(), key=lambda i: str(i["date"]), reverse=True)
-    return {"name": name, "website": website, "links": links, "items": ordered, "notes": notes}
+    return {
+        "name": name, "website": website, "work_email": email, "links": links, "items": ordered,
+        "notes": notes,
+    }  # fmt: skip

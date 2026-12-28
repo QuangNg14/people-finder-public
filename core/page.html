@@ -109,8 +109,10 @@ const accounts = links => {
   return groups.flatMap(([label, list]) => [el('h3', {}, label), el('div', {className: 'links'}, list.map(l =>
     link(l.url, PLATFORM[l.platform] + ' ' + l.handle)))]);
 };
+const workEmail = e => e ? [el('h3', {}, 'Work email'), el('p', {}, e.address + ' ', link(e.page, 'Where they publish it'),
+  el('span', {className: 'soft'}, ' If you write, say where you found it. Ask first before sending anything promotional.'))] : [];
 const contentBlock = r => {
-  const out = [el('div', {}, accounts(r.links)), ...r.notes.map(n => el('p', {className: 's-no'}, n))];
+  const out = [...workEmail(r.work_email), el('div', {}, accounts(r.links)), ...r.notes.map(n => el('p', {className: 's-no'}, n))];
   for (const [key, label] of KIND) {
     const items = r.items.filter(i => i.kind === key);
     if (!items.length) continue;
@@ -123,7 +125,7 @@ const contentBlock = r => {
 };
 const card = p => {
   const counts = [p.confirmed + ' of ' + p.of + ' with a source', p.to_check ? p.to_check + ' to check' : ''].filter(Boolean).join(', ');
-  const box = el('div', {}, p.content ? contentBlock(p.content) : accounts(p.links));
+  const box = el('div', {}, p.content ? contentBlock(p.content) : [...workEmail(p.work_email), ...accounts(p.links)]);
   const more = el('button', {type: 'button', hidden: !!p.content}, 'Show their content');
   more.onclick = async () => {
     more.disabled = true;
@@ -176,7 +178,8 @@ const show = () => {
     ...v.notes.map(n => el('p', {className: 's-no'}, n)));
   $('people').replaceChildren(...v.people.map(card));
 };
-const keep = () => { try { sessionStorage.setItem('views', JSON.stringify(views)); } catch { /* full or blocked: results stay on screen */ } };
+// Reloading the tab brings results back, except a work email: that is shown and never saved.
+const keep = () => { try { sessionStorage.setItem('views', JSON.stringify(views, (k, v) => k === 'work_email' ? undefined : v)); } catch { /* full or blocked: results stay on screen */ } };
 const say = (text, bad) => { $('status').hidden = !text; $('status').textContent = text || ''; $('status').className = bad ? 'bad' : ''; };
 
 const run = async (path, body, step) => {

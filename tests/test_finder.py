@@ -1045,3 +1045,54 @@ def test_a_claim_that_never_counts_as_confirmed_is_left_alone(
     world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
     (p,) = finder.search("founders")["people"]
     assert world["claims"] == [] and p["traits"][0]["check"] == "checked"
+
+
+EMAIL = "lan.example@example.edu"
+FACULTY = "https://example.edu/people/lan-example"
+
+
+def _faculty() -> Page:
+    text = f"Lan Example\nPhD in psychology, Example University\nEmail: {EMAIL}\n{FILLER}"
+    return Page(FACULTY, "Lan Example", text, "")
+
+
+def test_a_work_email_on_a_cited_page_about_them_comes_with_its_page(
+    world: dict[str, Any],
+) -> None:
+    quote = "PhD in psychology, Example University"
+    world["people"] = [_candidate("Lan Example", quote, url=FACULTY)]
+    world["pages"][FACULTY] = _faculty()
+    (p,) = finder.search("psychologists")["people"]
+    assert p["work_email"] == {"address": EMAIL, "page": FACULTY}
+    assert EMAIL not in str({k: v for k, v in p.items() if k != "work_email"})
+    assert EMAIL not in str(world["claims"])  # not needed to judge a trait, so not sent along
+
+
+def test_no_work_email_when_no_page_offers_one(world: dict[str, Any]) -> None:
+    world["people"] = [_candidate("Lan Example", "co-founder of Example Tools")]
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools. Email: hi@x.example")
+    (p,) = finder.search("founders")["people"]
+    assert p["work_email"] is None
+
+
+def test_a_profile_looks_for_a_work_email_on_their_own_site(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = "https://lanexample.dev"
+    nothing = {"items": [], "website": "", "profiles": []}
+    monkeypatch.setattr(finder, "web_content", lambda *_, **__: nothing)
+    monkeypatch.setattr(finder, "run_sources", lambda *_: [])
+    world["pages"][site] = Page(site, "Lan Example", "Lan Example\nEmail: hi@lanexample.dev", "")
+    r = finder.profile({"name": "Lan Example", "website": site})
+    assert r["work_email"] == {"address": "hi@lanexample.dev", "page": site}
+    assert finder.profile({"name": "Minh Sample", "website": ""})["work_email"] is None
+
+
+def test_a_profile_keeps_the_work_email_the_search_found(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nothing = {"items": [], "website": "", "profiles": []}
+    monkeypatch.setattr(finder, "web_content", lambda *_, **__: nothing)
+    monkeypatch.setattr(finder, "run_sources", lambda *_: [])
+    known = {"address": EMAIL, "page": FACULTY}
+    assert finder.profile({"name": "Lan Example", "work_email": known})["work_email"] == known

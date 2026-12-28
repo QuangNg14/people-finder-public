@@ -54,6 +54,8 @@ def search_people(
 def person_content(person: str, headline: str = "", website: str = "") -> dict[str, Any]:
     """One person's talks, podcasts, videos, articles, papers, code, and further accounts.
 
+    `work_email` is there only when they, their employer or a paper publish it for contact.
+
     `person`: the `id` from search_people, which is best because it carries what is already known.
     For anyone else, their name, plus a headline and website to tell them from others with the same
     name. It takes one to three minutes.

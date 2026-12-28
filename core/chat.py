@@ -94,12 +94,17 @@ def _trait(t: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _email(found: dict[str, Any]) -> dict[str, Any]:
+    return {"work_email": found["work_email"]} if found.get("work_email") else {}
+
+
 def _card(p: dict[str, Any]) -> dict[str, Any]:
     shown = {key: p[key] for key in ("name", "headline", "location", "note", "website") if p[key]}
     records = [t for t in p.get("registry_traits") or [] if t["status"] != "unknown"]
     return {
         "id": _remember(p),
         **shown,
+        **_email(p),
         "match": f"{p['confirmed']} of {p['of']} confirmed, {p['to_check']} to check",
         "traits": [_trait(t) for t in (*p["traits"], *records)],
         "accounts": _accounts(p["links"]),
@@ -157,6 +162,7 @@ def person_content(person: str, headline: str = "", website: str = "") -> dict[s
         "name": name,
         "declined": "",
         "website": found["website"],
+        **_email(found),
         "accounts": _accounts(found["links"]),
         "content": [
             {key: i[key] for key in ("kind", "title", "url", "date")}

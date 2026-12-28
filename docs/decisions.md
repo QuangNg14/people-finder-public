@@ -411,6 +411,8 @@ own web search, which uses none of the owner's accounts, for the first three peo
 person asked about. An account counts as matched only when the employer, their site, or both role and city
 match.
 
+**Changed by D29:** Google is no longer opened in the owner's Chrome.
+
 The owner's Chrome is opened only when they ask or agree, for people they name, three per chat: one Google
 results page, which covers every network, then a name search on Facebook, Threads or X for an account still
 missing. LinkedIn is never opened, also when asked. Claude reads and never clicks, types, connects or
@@ -475,3 +477,42 @@ card with the role above the name.
 **Rejected:** more word rules (each one also loses true facts); letting the chat judge (D25: it holds
 more tools, and would read untrusted page text with them); and Haiku for this call, which was just as strict
 on false facts but kept only 34 or 35 of the 53 true ones, fewer than the 35 this has to keep every time.
+
+---
+
+## D28. A work email is shown when its owner publishes it for contact, and never saved
+
+**2026-12-28.** Every email used to be removed. The owner looks for people to write to, so one kind is now
+shown: an address on the person's own site, on a page about them at the organization the address belongs to,
+or on a paper's corresponding-author line. It must be made of their name (on their own site, an inbox such
+as "hello" counts too), the page must offer it for contact, and a page that asks not to be contacted gives
+none. A free-mail address counts only when it is offered for work. `core/contact.py` holds these rules.
+
+It is shown with its page, next to a reminder to say where it was found and to ask before promoting anything.
+It is never written to disk by this tool: pages are not cached, `CONTACT_FIELDS` still strips API answers
+before they are, and the local page leaves it out of what the browser tab keeps. Claude Code's own transcript
+of a chat does hold it.
+
+**Because:** European law asks for the source of a contact at the first message, and Vietnam's rules want
+consent before promotional email. An address published for contact is also the only kind that is surely
+current and meant to be used.
+
+**Rejected:** guessing addresses from a name and a company, data brokers, addresses from GitHub (its terms
+bar using them for unsolicited email), and addresses written so that programs cannot read them. Phone numbers
+stay removed.
+
+---
+
+## D29. Google is a link to click, and a school search ends with LinkedIn's Alumni filter
+
+**2026-12-28.** This takes back part of D26. The skill no longer opens Google in the owner's Chrome: that
+account also holds their mail, its results pages may not be read by programs, and Claude's own web search does
+most of the same job. The Google link is given to click instead, and it comes first, since one page covers every
+network. Facebook, Threads and X stay as they were: only when asked, three people per chat.
+
+A request that names a school now ends with the address of the school's Alumni tab on LinkedIn and the filters
+to pick. The registries know researchers, and no public source found so far filters graduates by field of
+study and city. The owner opens it, and pastes back the names worth checking.
+
+**Rejected:** opening the Alumni tab for them (LinkedIn bans it, D26), and paid people databases beyond one
+test (D11).
