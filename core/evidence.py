@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -27,6 +27,8 @@ MIN_PAGE_TEXT = 200  # less than this is a script-only or blocked page
 MIN_HANDLE = 5
 LINES_ABOVE = 3  # the quote's own line and two above: name, role, fact
 MAX_NAME_LINE = 5  # words; a longer line is a sentence, not a name
+EXCERPT_LINES = 7  # on each side of a quote, for the second check
+EXCERPT_WORDS = 150  # on each side, since some pages are one endless line
 
 # Services that give each person their own address, so a page there can be theirs.
 LINK_PAGES = ("linktr.ee", "beacons.ai", "bio.link", "about.me")
@@ -512,31 +514,63 @@ def check_evidence(name: str, quote: str, page: Page | None, aliases: Sequence[s
     """checked: the quote is there, about them. page: both are there, maybe about someone else.
     open: it could not be confirmed here. absent: the page is not about them.
 
-    This proves the page says the words, not that the words prove the trait; the reader sees both.
+    This proves the page says the words, not that the words prove the trait. `excerpt` is what the
+    second check reads to decide that.
     """
     named = names_person(name, page, aliases)
-    wanted = [w.folded for w in _words(quote)]
     if page is None or named != "checked":
         return named
-    if len(wanted) < MIN_QUOTE_WORDS:
+    size = len(_words(quote))
+    if size < MIN_QUOTE_WORDS:
         return "open"
     words = _words(page.text)
-    size = len(wanted)
-    starts = [
-        i
-        for i, w in enumerate(words)
-        if w.folded == wanted[0] and [x.folded for x in words[i : i + size]] == wanted
-    ]
+    starts = _starts(quote, words)
     if not starts:
         return "open"
+    return "page" if _said_of(name, page, words, starts, size, aliases) is None else "checked"
+
+
+def excerpt(name: str, quote: str, page: Page, aliases: Sequence[str] = ()) -> str:
+    """The page's title and the lines around the quote, from the last mention of the name on."""
+    words, size = _words(page.text), len(_words(quote))
+    starts = _starts(quote, words)
+    if not starts:
+        return ""
+    said = _said_of(name, page, words, starts, size, aliases)
+    at = starts[0] if said is None else said
+    lines = [i for i, w in enumerate(words) if i == 0 or "\n" in w.gap]
+    first, last = bisect_right(lines, at) - 1, bisect_right(lines, at + size - 1)
+    start = lines[max(0, first - EXCERPT_LINES)]
+    end = (*lines, len(words))[min(len(lines), last + EXCERPT_LINES)]
+    named = [f.start for f in _find_name(name, words) if f.clean and f.start < at]
+    if named and at - named[-1] <= NEAR_WORDS:
+        start = min(start, named[-1])
+    start, end = max(start, at - EXCERPT_WORDS), min(end, at + size + EXCERPT_WORDS)
+    text = "".join((w.gap if i else "") + w.raw for i, w in enumerate(words[start:end]))
+    closing = words[end].gap if end < len(words) else ""
+    return "\n".join(filter(None, map(scrub, [page.title, *(text + closing).split("\n")])))
+
+
+def _starts(quote: str, words: list[_Word]) -> list[int]:
+    wanted = [w.folded for w in _words(quote)]
+    return [
+        i
+        for i, w in enumerate(words)
+        if w.folded == wanted[0] and [x.folded for x in words[i : i + len(wanted)]] == wanted
+    ]
+
+
+def _said_of(
+    name: str, page: Page, words: list[_Word], starts: list[int], size: int, aliases: Sequence[str]
+) -> int | None:
+    """The first of these places where the quote is said about this person."""
     mine = [f for f in _find_name(name, words) if f.clean]
     # "Anh Lan Example" starts one word before the name that was found in it.
     addressed = {f.start - 1 for f in mine if f.polite}
     own, called = frozenset(fold(name).split()), frozenset(map(fold, aliases))
     others = [i for i in _others(words, own, called) if i not in addressed]
     about = is_about(name, page)
-    theirs = any(_belongs(words, mine, others, i, i + size, about) for i in starts)
-    return "checked" if theirs else "page"
+    return next((i for i in starts if _belongs(words, mine, others, i, i + size, about)), None)
 
 
 def _belongs(

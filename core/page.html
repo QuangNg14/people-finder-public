@@ -171,7 +171,7 @@ const show = () => {
   $('about').replaceChildren(
     el('p', {}, 'Looked for: ' + v.traits.join('; ')),
     el('p', {}, `${v.people.length} ${v.people.length === 1 ? 'person' : 'people'}.${left} This is never a complete list.`),
-    v.people.length ? el('p', {}, '“Quote found”: a page says this about them. “On the page”: a page has their name and these words, but check who the words are about. “Open to check”: it could not be confirmed here. Open the page before you rely on any of them.') : '',
+    v.people.length ? el('p', {}, '“Quote found”: a page says this about them. “On the page”: a page has their name and these words, but check who they are about and what they prove. “Open to check”: it could not be confirmed here. Open the page before you rely on any of them.') : '',
     v.web_searches.length ? el('p', {}, 'Continue on LinkedIn through Google: ', v.web_searches.flatMap((q, i) => [i ? ' · ' : '', link(google(q), q)])) : '',
     ...v.notes.map(n => el('p', {className: 's-no'}, n)));
   $('people').replaceChildren(...v.people.map(card));

@@ -69,9 +69,11 @@ tab. The cache file below keeps the raw answers of the podcast directory, GitHub
 registries and most sources you add a key for, such as Exa. They can name the person, and are cleared
 once they are up to two weeks old.
 
-- "Quote found" means this tool read the page and those words follow that person's name. "On the page"
-  means both are there, but the words may be about someone else. "Open to check" means the page could
-  not confirm it. All three are careful guesses, so open the page before you rely on one.
+- "Quote found" means this tool read the page, those words follow that person's name, and a second
+  Claude call that saw only the lines around them agreed that they prove the trait (D27). "On the page"
+  means both are there, but the words may be about someone else or prove something else. "Open to
+  check" means the page could not confirm it. All three are careful guesses, so open the page before
+  you rely on one.
 - Accounts are grouped by how they were found: listed by the person, linked on a site that may belong
   to someone else, or found by a search. The first group is the safest; check the others.
 - Most phone numbers and emails are removed from results. Home addresses are not: Claude is told to leave

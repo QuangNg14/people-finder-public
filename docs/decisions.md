@@ -363,7 +363,7 @@ so they are sometimes wrong. `tests/test_layouts.py` scores them on ordinary pag
 confirmed. Those pages are also the ones the rules were written with, so real mistakes are more common:
 of 16 new hard cases a reviewer wrote, 10 are still confirmed, for example a speaker card with the role
 above the name, or "is not a founder of". "Quote found" means open the page before relying on it.
-Prefer keeping that balance over adding rules.
+Prefer keeping that balance over adding rules. D27 later adds a second check for what the words mean.
 
 **Because:** the owner depends on those accounts, and LinkedIn forbids software that
 scrapes or automates it, Meta's terms cover collection while signed in, and X bans scraping. A
@@ -441,3 +441,37 @@ skill says that before it starts.
 
 **Rejected:** tricks that make automated reading look human, opening profiles one by one, and running this
 from the headless search (no one watching, and web text could steer a signed-in browser).
+
+---
+
+## D27. A second Claude call decides whether the words prove the trait
+
+**2026-12-28.** The page rules of D24 show that a quote is there and follows the person's name. They
+cannot tell "is a founder" from "is not a founder". So each met trait they confirm goes, with the page's
+title and the lines around the quote, to a new Claude call that has no tools and has not seen the search.
+A partial match or a mismatch never counts as confirmed, so it is left alone. When the second call
+does not agree, the claim is shown as "On the page". It never raises a claim, and when it fails or leaves
+one out, that claim is lowered too.
+
+The 16 hard cases named in D24 were never saved, so 16 new ones were written before the prompt. A separate
+agent then wrote 48 more without seeing the prompt or this code (`tests/fixtures/second_check_cases.json`).
+`tests/score_claims.py` scores both with the real model. Facts shown as confirmed, on 2026-12-28 in three
+runs with Sonnet:
+
+| Cases | Page rules alone | With the second check |
+|---|---|---|
+| Hard false, `HARD` | 16 of 16 | 0 to 1 of 16 |
+| False, `FALSE` | 3 of 14 | 0 of 14 |
+| False, held out | 19 of 24 | 0 of 24 |
+| True, `TRUE` | 38 of 53 | 37 to 38 of 53 |
+| True, held out | 23 of 24 | 23 of 24 |
+
+**Because:** a wrong "confirmed" is the costliest mistake here, and word rules had stopped improving.
+
+**Cost:** 8 to 10 seconds for about 60 claims, on the owner's plan. Real pages are messier than these, so
+"Quote found" still means open the page before relying on it. The one still missed at times is a speaker
+card with the role above the name.
+
+**Rejected:** more word rules (each one also loses true facts); letting the chat judge (D25: it holds
+more tools, and would read untrusted page text with them); and Haiku for this call, which was just as strict
+on false facts but kept only 34 or 35 of the 53 true ones, fewer than the 35 this has to keep every time.

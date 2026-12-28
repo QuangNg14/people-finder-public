@@ -22,7 +22,7 @@ MAX_REMEMBERED = 300
 HOW_SURE = {
     "checked": "quote found",
     "record": "public record",
-    "page": "on the page, check who it is about",
+    "page": "on the page, check what it says about them",
     "open": "not confirmed, open the page",
 }
 HOW_FOUND = {

@@ -71,7 +71,7 @@ One block per person, best match first, in the user's language. No tables: this 
 ### 1. Name
 Role and organization · place · 2 of 4 confirmed, 1 to check
 - Product manager: "the quote" ([page](url))
-- Based in Singapore: "the quote" ([page](url)), check who it is about
+- Based in Singapore: "the quote" ([page](url)), check what it says about them
 - Speaks at events: not found
 - **They list:** [LinkedIn](url), [Instagram](url)
 - **Matched by search:** [LinkedIn](url): Example Pay, Singapore; [Instagram](url): same employer in the bio
