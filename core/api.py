@@ -74,13 +74,17 @@ def discover_json(
     description: str, location: str | None = None, org: str | None = None, limit: int = 20
 ) -> dict[str, Any]:
     r = _discover(description, location=location, org=org, limit=limit)
+    footer = _footer(r.unavailable, r.source_status)
+    if r.elsewhere:
+        footer += f" People whose listed place did not match {location}: see place_not_confirmed."
     return {
         "description": r.description,
         "candidates": [_entity_summary(e) for e in r.entities],
+        "place_not_confirmed": [_entity_summary(e) for e in r.elsewhere],
         "contributing": [s.value for s in r.contributing],
         "unavailable": [s.value for s in r.unavailable],
         "source_status": r.source_status,
-        "footer": _footer(r.unavailable, r.source_status),
+        "footer": footer,
         "generated_at": r.generated_at,
     }
 

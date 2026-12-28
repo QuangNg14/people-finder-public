@@ -344,3 +344,100 @@ engine); fetching content by name (a same-name stranger's papers would be attach
 
 Proposed but not decided: D23, an opt-in "ask my work" chat for claimed pages only
 (`research/08-alias-revival-2026-10.md`).
+
+---
+
+## D24. The local page uses Claude's web search, and code never drives a signed-in social account
+
+**2026-12-24.** `serve` runs a page on localhost. The local `claude` command turns a description into
+traits and searches the open web with `WebSearch` and `WebFetch` only (no files, shell or connectors,
+and social networks blocked). The tool then drops any link that never appeared in Claude's results
+and re-reads every cited page before saying a quote was found. Social accounts come from the person's
+own site, link page, GitHub or ORCID record. For anything else the page links to a name search that
+the user opens in their own browser. Findings behind this: `research/09-sourcing-practice-2026-12.md`.
+
+A quote is shown at one of three levels: it follows the person's name, it is on a page that names them
+but may be about someone else, or it could not be confirmed. The rules are word lists and page order,
+so they are sometimes wrong. `tests/test_layouts.py` scores them on ordinary pages in both directions:
+38 of 53 true facts confirmed, the other 15 shown as "On the page", and 3 of 14 hard false ones
+confirmed. Those pages are also the ones the rules were written with, so real mistakes are more common:
+of 16 new hard cases a reviewer wrote, 10 are still confirmed, for example a speaker card with the role
+above the name, or "is not a founder of". "Quote found" means open the page before relying on it.
+Prefer keeping that balance over adding rules.
+
+**Because:** the owner depends on those accounts, and LinkedIn forbids software that
+scrapes or automates it, Meta's terms cover collection while signed in, and X bans scraping. A
+language model also invents plausible links: in the first trial it guessed one X address and
+misspelled one YouTube channel.
+
+D26 later lets a Claude chat use the owner's own Chrome when they say so. This page and the MCP server
+still never do.
+
+**Rejected:** automating the owner's signed-in browser from code, or an MCP server that reuses a LinkedIn
+session (account loss); username hunters such as Sherlock and Maigret (the same username is often a
+different person, which D15 rules out); paid enrichment (leads with personal phones and emails).
+
+---
+
+## D25. People search lives in a Claude chat, with two searches per question
+
+**2026-12-24.** The same search and profile as the local page are tools of the MCP server
+(`search_people`, `person_content`), and the `people-finder` skill tells Claude how to call them, show
+people and answer follow-ups. The page stays as another view of the same code.
+
+Every question runs two web searches at once, one leaning on events and communities, one on work and
+personal pages. Two entries become one person when they share a LinkedIn profile and the names agree.
+Without one, the names must be spelled the same, accents included, no account may differ, and no second
+person may fit. They then need a shared site or account made of their name, or a shared site, account or
+cited page while no employer differs. Any other likely pair is
+shown twice, each with a note. Accounts are also read from a cited page about the person and from data
+a page keeps in its scripts, and those are never labelled as the person's own.
+
+**Because:** three identical single searches found 11 different people and only one of them each time.
+A chat already has follow-ups, needs no server to start, and is reachable from a phone through a
+remote session.
+
+**Rejected:** a separate product (it could not run on the owner's Claude plan, and would owe people
+notice under privacy law); leaving the search to Claude in the chat (links it never saw could not be
+dropped, and tests showed it redoing the search and trying to open LinkedIn).
+
+---
+
+## D26. A Claude chat may use the owner's Chrome when they say so, and three sources need no key
+
+**2026-12-24.** The owner asked for their signed-in Chrome to be used, and for their accounts never to be
+flagged as a bot. Those two pull apart, so the skill does it in steps. First Claude matches accounts with its
+own web search, which uses none of the owner's accounts, for the first three people of a list or the one
+person asked about. An account counts as matched only when the employer, their site, or both role and city
+match.
+
+The owner's Chrome is opened only when they ask or agree, for people they name, three per chat: one Google
+results page, which covers every network, then a name search on Facebook, Threads or X for an account still
+missing. LinkedIn is never opened, also when asked. Claude reads and never clicks, types, connects or
+messages, and stops using Chrome once a page shows a security check. The MCP server and the local page still
+never touch a signed-in account, so all of this lives in the skill's text and none of it in `core/`.
+
+Zalo is no longer an account source: no live search ever found one, and a personal Zalo link is a phone
+number.
+
+Exa is asked through its free endpoint, which needs no key but refuses at random; it is asked twice at most,
+and a refusal is named in the notes. One query describes the pages wanted and one the profiles, and the
+second leaves out nationality, community, and the headline of a person to find similar ones to. The free
+endpoint's answers are not cached, since they hold profile text. A YouTube channel's newest videos come from
+its public feed. The web search also covers YouTube and the podcast directories.
+
+**Because:** LinkedIn bans AI agents and extensions that read or automate the site
+([help page](https://www.linkedin.com/help/linkedin/answer/a1341387)). Google's terms ban automated access
+where its robots.txt disallows it, which includes its results pages, and allow action on the account
+([terms](https://policies.google.com/terms)). Going slowly does not make either allowed. A first version
+opened the sites themselves by default, up to 18 pages per search, which worked and was too much. The sites'
+own results also held up to ten copies of a known person, which is why a name alone never counts.
+
+**Cost:** Claude's own search finds the accounts of well-known people and misses many others, which the
+Google page shows. Those stay a link or an offer.
+
+**Risk that remains:** a page opened in the owner's Chrome is still automated use of their account, so the
+skill says that before it starts.
+
+**Rejected:** tricks that make automated reading look human, opening profiles one by one, and running this
+from the headless search (no one watching, and web text could steer a signed-in browser).

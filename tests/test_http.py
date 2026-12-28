@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import httpx
 import pytest
 import respx
@@ -77,3 +79,13 @@ def test_throttle_waits_when_window_full(monkeypatch: pytest.MonkeyPatch) -> Non
     assert sleeps == [10.0]
     throttle.wait("unthrottled", fake_sleep)
     assert sleeps == [10.0]
+
+
+@respx.mock
+def test_a_key_in_an_address_is_not_logged(
+    http: HttpClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)  # what `serve` turns on
+    respx.get("https://api.example.org/x").mock(return_value=httpx.Response(200, content=b"{}"))
+    http.get("test", "https://api.example.org/x", params={"key": "not-a-real-key"})
+    assert "not-a-real-key" not in caplog.text

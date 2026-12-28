@@ -7,6 +7,7 @@ import respx
 
 from core.models import SourceName, SourceQuery
 from core.sources import SOURCES
+from core.sources.github import GitHub
 from tests.conftest import load
 
 
@@ -38,6 +39,18 @@ def test_search_by_handle_returns_enriched_profiles() -> None:
     assert top.kind == "profile" and top.source is SourceName.GITHUB
     assert top.payload["login"] == "torvalds" and top.payload["name"] == "Linus Torvalds"
     assert all(h.url.startswith("https://github.com/") for h in hits)
+
+
+@respx.mock
+def test_the_accounts_a_user_lists_are_not_kept_on_disk() -> None:
+    route = respx.get("https://api.github.com/users/lanexample/social_accounts").mock(
+        return_value=httpx.Response(200, json=[{"provider": "generic", "url": "https://zalo.me/1"}])
+    )
+    source = SOURCES[SourceName.GITHUB]
+    assert isinstance(source, GitHub)
+    for _ in range(2):
+        assert source.social_accounts("lanexample") == ["https://zalo.me/1"]
+    assert route.call_count == 2
 
 
 @respx.mock

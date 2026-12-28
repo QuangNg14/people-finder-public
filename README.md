@@ -28,10 +28,12 @@ not part of this public repository.
 | Core: models, citation invariant, cache, HTTP client (phases 0 to 1) | done |
 | Core sources: GitHub, Exa, OpenAlex, Semantic Scholar, YouTube, Podcast Index, iTunes, GDELT, TinyFish (phases 2 to 4), ORCID | done, offline-tested; keyed sources not yet live-verified |
 | Resolution, dossier, discovery (phases 5 to 7) | done |
-| `people-core` MCP server (phase 8) | done; starts and answers over stdio, not yet registered in a Claude session |
+| `people-core` MCP server (phase 8) | done; `search_people` and `person_content` give a Claude chat what the local page does |
+| `people-finder` skill | done; plain-language search, cards, content and follow-ups in one chat |
 | Criteria search (`people`, `find_people`) | done; live-verified keyless on ORCID and OpenAlex (2026-12-22), Exa path offline-tested only |
 | `instrument/` layer (phase 9): LinkedIn, Instagram, X, Reddit, transcripts | done, dev/test only; transcripts live-verified, others offline-tested |
 | Consented-directory schemas (phase 10) | done |
+| Local page (`serve`): describe people, get cards, content, similar people | prototype; needs the `claude` command, see D24 |
 | Follow, "what's new since" (phase 11, Alias revival) | done; OpenAlex/GitHub/GDELT live-verified keyless |
 | Footprint page, Alias-style Markdown (phase 12) | done; live-verified on GitHub + OpenAlex |
 | Claimed pages, opt-in "ask my work" (phases 13-14) | proposals, see `docs/research/08-alias-revival-2026-10.md` |
@@ -41,6 +43,7 @@ not part of this public repository.
 ```bash
 uv sync
 cp .env.example .env            # fill in the keys you have; every source degrades without one
+uv run python -m core serve     # the local page: http://localhost:8765
 uv run python -m core sources   # which sources are available right now
 uv run python -m core dossier "Geoffrey Hinton" --org "University of Toronto"
 uv run python -m core discover "developer tooling founders" --location Vietnam
@@ -56,6 +59,26 @@ uv run python -m core whats-new --since 2026-09-01 --watchlist watchlist.toml
 `dossier`, `discover`, `handle`, `whats-new` and `sources` print JSON; `page` prints Markdown. Each
 claim carries `source_url`; `footer` names every source that was unavailable or empty, and
 `other_people_with_this_name` lists same-name people that were deliberately not merged.
+
+`serve` opens a page for this computer only. Describe people in English or Vietnamese and each match
+becomes a card: the quote and link behind every trait, their public accounts, their talks, podcasts,
+videos, articles, papers and code on request, and a search for similar people. It needs the `claude`
+command, signed in; searches use that plan and take two to four minutes. Each one runs two web
+searches, because a single search finds different people every time. Results stay in the browser
+tab. The cache file below keeps the raw answers of the podcast directory, GitHub, the research
+registries and most sources you add a key for, such as Exa. They can name the person, and are cleared
+once they are up to two weeks old.
+
+- "Quote found" means this tool read the page and those words follow that person's name. "On the page"
+  means both are there, but the words may be about someone else. "Open to check" means the page could
+  not confirm it. All three are careful guesses, so open the page before you rely on one.
+- Accounts are grouped by how they were found: listed by the person, linked on a site that may belong
+  to someone else, or found by a search. The first group is the safest; check the others.
+- Most phone numbers and emails are removed from results. Home addresses are not: Claude is told to leave
+  them out, but nothing in the code checks for one.
+- News and other content say "Check it is them" unless the page also names their site or organization.
+- This page never opens LinkedIn, Facebook, Instagram, Threads, X or TikTok (D24). Each card links to a
+  search for the name that you run in your own signed-in browser.
 
 `people` judges each person trait by trait (`met`, `partial`, `mismatch`, `unknown`), links the page
 behind every verdict, and reports in `coverage` how many records exist, how many were read, and how
@@ -84,7 +107,22 @@ news = false        # skip TinyFish/GDELT name search
 
 Nothing polls: schedule `whats-new` yourself if you want a digest.
 
-The MCP server exposes the same operations as tools (`dossier`, `discover`, `find_people`,
+### In a Claude chat
+
+`.claude/skills/people-finder/SKILL.md` lets you ask in a normal Claude Code chat, in English or
+Vietnamese, and keep going: "show me what the first one published", "find more people like her", "which of
+them have LinkedIn?". It uses two tools of the MCP server below: `search_people` runs two web searches at
+once, joins them, checks every quote and collects accounts; `person_content` gathers one person's content.
+Claude then matches their accounts with its own web search. When that is not enough and the [Claude in
+Chrome](https://claude.com/chrome) extension is connected, it offers to look in your own signed-in Chrome:
+Google, Facebook, Threads or X, only for people you name, and never LinkedIn. It only reads, but those
+sites do not allow automated use and could restrict your account (D26). Copy the folder to
+`~/.claude/skills/` to use it outside this repository. The server remembers people found only while the
+session runs, but Claude Code keeps its own transcript of every chat on this computer, results included.
+It works where the server runs, so on this computer or through a remote session to it, not in a cloud
+session.
+
+The MCP server exposes the other operations as tools too (`dossier`, `discover`, `find_people`,
 `find_handle`, `list_sources`, `footprint_page`, `whats_new`):
 
 ```bash
@@ -183,10 +221,10 @@ Names only, in `.env`. Never commit values, never put them in the Obsidian vault
 
 | Variable | Needed for | Cost |
 |---|---|---|
-| `EXA_API_KEY` | the spine source, `category:"people"` | free under the $10/month credit |
+| `EXA_API_KEY` | the spine source, `category:"people"`; `serve` and the Claude chat also use Exa's free endpoint without it | free under the $10/month credit |
 | `TINYFISH_API_KEY` | default news route | free |
 | `GITHUB_TOKEN` | GitHub source at volume | free |
-| `YOUTUBE_API_KEY` | video and channel source | free |
+| `YOUTUBE_API_KEY` | video and channel search; a known channel's newest videos need no key | free |
 | `PODCAST_INDEX_KEY` + `PODCAST_INDEX_SECRET` | podcast appearances | free |
 | `OPENALEX_EMAIL` | polite pool, not a key | free |
 | `OPENALEX_API_KEY` | optional, raises the daily OpenAlex budget | free |
@@ -201,7 +239,7 @@ These are not preferences. They are the reason the design has the shape it does.
 section 19 of the master spec.
 
 - **No person database.** The only persistence is a TTL cache of raw provider responses.
-- **No phones, no home addresses, no private messages, no inferred sensitive traits.** Enforced by omission from the data model, not by filtering at the edges.
+- **No phones, no home addresses, no private messages, no inferred sensitive traits.** Enforced by omission from the data model, not by filtering at the edges. Quotes from web pages are the exception: see `serve` above for what is filtered there.
 - **Discovery only.** Never auto-connect, never auto-send.
 - **Scrapers live in `instrument/`, and `core/` cannot import them.** Enforced by a test and by packaging.
 - **Never upload private source text, resumes, screenshots, or contact information to external AI services.**

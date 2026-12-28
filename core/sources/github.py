@@ -159,6 +159,16 @@ class GitHub(BaseSource):
     def _fetch(self, ref: str) -> Hit | None:
         return self._profile(ref.strip().lstrip("@"), f"users/{ref}")
 
+    def social_accounts(self, login: str) -> list[str]:
+        """Links the user lists on their own GitHub profile. May raise."""
+        data = self.http.get(
+            self.name,
+            f"{API}/users/{quote(login, safe='')}/social_accounts",
+            headers=self._headers(),
+            ttl=0,  # a link can be a phone number, as on Zalo and WhatsApp
+        ).json()
+        return [str(a["url"]) for a in data if a.get("url")] if isinstance(data, list) else []
+
     def user_repos(self, login: str, limit: int = 10) -> list[Hit]:
         """Public non-fork repos owned by the user, newest created first. May raise."""
         handle = login.strip().lstrip("@")
