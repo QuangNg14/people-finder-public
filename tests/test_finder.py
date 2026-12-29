@@ -8,7 +8,7 @@ import pytest
 
 from core import finder
 from core.ask import ClaudeError
-from core.evidence import Page, check_evidence
+from core.evidence import Page, check_evidence, excerpt
 from core.http import SourceError
 from core.links import Link
 from core.models import Hit
@@ -57,7 +57,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """What Claude, the web pages, and the registries will answer."""
     w: dict[str, Any] = {"parsed": dict(PARSED), "people": [], "more": [], "pages": {},
                          "registry": [], "asked": [], "criteria": [], "steps": [], "leads": [],
-                         "free": []}  # fmt: skip
+                         "free": [], "claims": [], "refused": ()}  # fmt: skip
 
     def web(description: str, traits: list[str], **kw: Any) -> list[dict[str, Any]]:
         w["asked"].append((description, traits, kw))
@@ -77,6 +77,13 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             raise w["leads"]
         return list(w["leads"])
 
+    def proven(claims: list[dict[str, Any]]) -> frozenset[int]:
+        w["claims"] += claims
+        if isinstance(w["refused"], Exception):
+            raise w["refused"]
+        return frozenset(i for i, c in enumerate(claims) if c["excerpt"] not in w["refused"])
+
+    monkeypatch.setattr(finder, "proven_claims", proven)
     monkeypatch.setattr(finder, "free_search", free)
     monkeypatch.setattr(finder, "ASK_AGAIN_AFTER", 0.0)
     monkeypatch.setattr(finder, "parse_description", lambda _: w["parsed"])
@@ -977,3 +984,144 @@ def test_one_person_who_cannot_be_checked_does_not_lose_the_others(
     r = finder.search("founders")
     assert [p["name"] for p in r["people"]] == ["Lan Example"]
     assert "1 person could not be checked and is missing here." in r["notes"]
+
+
+DENIED = "Lan Example is not a co-founder of Example Tools."
+
+
+def _excerpt(text: str) -> str:
+    return excerpt("Lan Example", "co-founder of Example Tools", _team(text))
+
+
+def test_words_that_do_not_prove_the_trait_are_not_confirmed(world: dict[str, Any]) -> None:
+    world["people"] = [_candidate("Lan Example", "co-founder of Example Tools", "in Vietnam")]
+    world["pages"][TEAM] = _team(DENIED)
+    world["refused"] = (_excerpt(DENIED),)
+    (p,) = finder.search("founders")["people"]
+    assert [t["check"] for t in p["traits"]] == ["page", "open"]
+    assert (p["confirmed"], p["to_check"]) == (0, 2)
+    # Only what the page rules let through is asked about: this check never raises a claim.
+    (claim,) = world["claims"]
+    assert claim["name"] == "Lan Example" and claim["trait"] == PARSED["traits"][0]
+    assert claim["quote"] == "co-founder of Example Tools"
+
+
+def test_a_better_page_for_the_same_trait_is_kept(world: dict[str, Any]) -> None:
+    other = "https://news.example/lan"
+    quote = "co-founder of Example Tools"
+    candidate = _candidate("Lan Example", quote)
+    candidate["traits"].append(candidate["traits"][0] | {"source_url": other})
+    world["people"] = [candidate]
+    world["pages"][TEAM] = _team(DENIED)
+    world["pages"][other] = Page(other, "News", f"Lan Example, {quote}. {FILLER}", "")
+    world["refused"] = (_excerpt(DENIED),)
+    (p,) = finder.search("founders")["people"]
+    assert (p["traits"][0]["check"], p["traits"][0]["source_url"]) == ("checked", other)
+
+
+def test_nothing_is_confirmed_when_the_second_check_fails(world: dict[str, Any]) -> None:
+    world["people"] = [_candidate("Lan Example", "co-founder of Example Tools")]
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
+    world["refused"] = ClaudeError("Claude took longer than 90 seconds.")
+    r = finder.search("founders")
+    assert r["people"][0]["traits"][0]["check"] == "page"
+    assert any("second check" in n and "90 seconds" in n for n in r["notes"])
+
+
+def test_no_second_check_without_a_claim_to_check(world: dict[str, Any]) -> None:
+    world["people"] = [_candidate("Lan Example", "in Vietnam")]
+    world["pages"][TEAM] = _team("Lan Example is a designer.")
+    world["refused"] = ClaudeError("must not be asked")
+    assert finder.search("founders")["notes"] == []
+
+
+@pytest.mark.parametrize("status", ["partial", "mismatch"])
+def test_a_claim_that_never_counts_as_confirmed_is_left_alone(
+    world: dict[str, Any], status: str
+) -> None:
+    candidate = _candidate("Lan Example", "co-founder of Example Tools")
+    candidate["traits"][0]["status"] = status
+    world["people"] = [candidate]
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools.")
+    (p,) = finder.search("founders")["people"]
+    assert world["claims"] == [] and p["traits"][0]["check"] == "checked"
+
+
+EMAIL = "lan.example@example.edu"
+FACULTY = "https://example.edu/people/lan-example"
+
+
+def _faculty() -> Page:
+    text = f"Lan Example\nPhD in psychology, Example University\nEmail: {EMAIL}\n{FILLER}"
+    return Page(FACULTY, "Lan Example", text, "")
+
+
+def test_a_work_email_on_a_cited_page_about_them_comes_with_its_page(
+    world: dict[str, Any],
+) -> None:
+    quote = "PhD in psychology, Example University"
+    world["people"] = [_candidate("Lan Example", quote, url=FACULTY)]
+    world["pages"][FACULTY] = _faculty()
+    (p,) = finder.search("psychologists")["people"]
+    assert p["work_email"] == {"address": EMAIL, "page": FACULTY}
+    assert EMAIL not in str({k: v for k, v in p.items() if k != "work_email"})
+    assert EMAIL not in str(world["claims"])  # not needed to judge a trait, so not sent along
+
+
+def test_no_work_email_when_no_page_offers_one(world: dict[str, Any]) -> None:
+    world["people"] = [_candidate("Lan Example", "co-founder of Example Tools")]
+    world["pages"][TEAM] = _team("Lan Example is co-founder of Example Tools. Email: hi@x.example")
+    (p,) = finder.search("founders")["people"]
+    assert p["work_email"] is None
+
+
+def test_a_profile_looks_for_a_work_email_on_their_own_site(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = "https://lanexample.dev"
+    nothing = {"items": [], "website": "", "profiles": []}
+    monkeypatch.setattr(finder, "web_content", lambda *_, **__: nothing)
+    monkeypatch.setattr(finder, "run_sources", lambda *_: [])
+    world["pages"][site] = Page(site, "Lan Example", "Lan Example\nEmail: hi@lanexample.dev", "")
+    r = finder.profile({"name": "Lan Example", "website": site})
+    assert r["work_email"] == {"address": "hi@lanexample.dev", "page": site}
+    assert finder.profile({"name": "Minh Sample", "website": ""})["work_email"] is None
+
+
+def test_a_profile_keeps_the_work_email_the_search_found(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nothing = {"items": [], "website": "", "profiles": []}
+    monkeypatch.setattr(finder, "web_content", lambda *_, **__: nothing)
+    monkeypatch.setattr(finder, "run_sources", lambda *_: [])
+    known = {"address": EMAIL, "page": FACULTY}
+    assert finder.profile({"name": "Lan Example", "work_email": known})["work_email"] == known
+
+
+def test_a_profile_looks_for_a_work_email_on_their_page_at_work(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = {"items": [], "website": "", "profiles": [], "work_page": FACULTY}
+    monkeypatch.setattr(finder, "web_content", lambda *_, **__: found)
+    monkeypatch.setattr(finder, "run_sources", lambda *_: [])
+    world["pages"][FACULTY] = _faculty()
+    r = finder.profile({"name": "Lan Example"})
+    assert r["work_email"] == {"address": EMAIL, "page": FACULTY}
+    assert r["website"] == ""  # their employer's page is not their own site
+    assert r["work_page"] == FACULTY
+
+
+def test_a_page_at_work_that_cannot_be_read_is_given_to_open(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = {"items": [], "website": "", "profiles": [], "work_page": FACULTY}
+    monkeypatch.setattr(finder, "web_content", lambda *_, **__: found)
+    monkeypatch.setattr(finder, "run_sources", lambda *_: [])
+    world["pages"][FACULTY] = None
+    r = finder.profile({"name": "Lan Example"})
+    assert (r["work_email"], r["work_page"]) == (None, FACULTY)
+    title = "Lan T. Example"
+    world["pages"][FACULTY] = Page(FACULTY, title, f"{title} studies memory. {FILLER}", "")
+    assert finder.profile({"name": "Lan Example"})["work_page"] == FACULTY
+    world["pages"][FACULTY] = Page(FACULTY, "Minh Sample", f"Minh Sample. {FILLER}", "")
+    assert finder.profile({"name": "Lan Example"})["work_page"] == ""  # it is about someone else

@@ -87,11 +87,13 @@ is not "not found". Say how many more people there are. Then:
 - **What I searched:** sources, how many records were read out of how many exist, and what was
   unavailable. Never call the list complete.
 - **Best next step:** the one search the user can do that you cannot, usually a LinkedIn alumni
-  filter (school page, Alumni tab, then city, company, and field of study).
+  filter (school page, Alumni tab, then city, company, and field of study). Give the link: the
+  `linkedin.com/school/` address from a search result, with `people/` added.
 
 ## Limits
 
-- Never include phone numbers, home addresses, personal email addresses, or family details.
+- Never include phone numbers, home addresses, or family details, and no email address except the
+  `work_email` that `search_people` or `person_content` returns, with its page. Never guess one.
 - Never contact, connect with, or message anyone. Draft a message only if asked.
 - Do not save results to the vault or any file unless asked, and delete any temporary file you
   made. If asked to save, add a delete-by date 90 days out.

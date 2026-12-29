@@ -69,13 +69,18 @@ tab. The cache file below keeps the raw answers of the podcast directory, GitHub
 registries and most sources you add a key for, such as Exa. They can name the person, and are cleared
 once they are up to two weeks old.
 
-- "Quote found" means this tool read the page and those words follow that person's name. "On the page"
-  means both are there, but the words may be about someone else. "Open to check" means the page could
-  not confirm it. All three are careful guesses, so open the page before you rely on one.
+- "Quote found" means this tool read the page, those words follow that person's name, and a second
+  Claude call that saw only the lines around them agreed that they prove the trait (D27). "On the page"
+  means both are there, but the words may be about someone else or prove something else. "Open to
+  check" means the page could not confirm it. All three are careful guesses, so open the page before
+  you rely on one.
 - Accounts are grouped by how they were found: listed by the person, linked on a site that may belong
   to someone else, or found by a search. The first group is the safest; check the others.
-- Most phone numbers and emails are removed from results. Home addresses are not: Claude is told to leave
-  them out, but nothing in the code checks for one.
+- A work email is shown when someone publishes it for contact: on their own site, on their employer's or
+  school's page about them, or as a paper's corresponding author. It comes with that page and is never
+  saved (D28). When a search found their page at work, you get its link too, because many of those pages
+  refuse programs. Other emails and most phone numbers are removed from results. Home addresses are not:
+  Claude is told to leave them out, but nothing in the code checks for one.
 - News and other content say "Check it is them" unless the page also names their site or organization.
 - This page never opens LinkedIn, Facebook, Instagram, Threads, X or TikTok (D24). Each card links to a
   search for the name that you run in your own signed-in browser.
@@ -113,10 +118,11 @@ Nothing polls: schedule `whats-new` yourself if you want a digest.
 Vietnamese, and keep going: "show me what the first one published", "find more people like her", "which of
 them have LinkedIn?". It uses two tools of the MCP server below: `search_people` runs two web searches at
 once, joins them, checks every quote and collects accounts; `person_content` gathers one person's content.
-Claude then matches their accounts with its own web search. When that is not enough and the [Claude in
-Chrome](https://claude.com/chrome) extension is connected, it offers to look in your own signed-in Chrome:
-Google, Facebook, Threads or X, only for people you name, and never LinkedIn. It only reads, but those
-sites do not allow automated use and could restrict your account (D26). Copy the folder to
+Claude then matches their accounts with its own web search. When that is not enough it gives you a Google
+link to click, and if the [Claude in Chrome](https://claude.com/chrome) extension is connected, it offers to
+look in your own signed-in Chrome: Facebook, Threads or X, only for people you name, and never LinkedIn or
+Google. It only reads, but those sites do not allow automated use and could restrict your account (D26,
+D29). For a school it also gives you the link to LinkedIn's Alumni filter. Copy the folder to
 `~/.claude/skills/` to use it outside this repository. The server remembers people found only while the
 session runs, but Claude Code keeps its own transcript of every chat on this computer, results included.
 It works where the server runs, so on this computer or through a remote session to it, not in a cloud

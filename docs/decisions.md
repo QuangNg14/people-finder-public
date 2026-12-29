@@ -363,7 +363,7 @@ so they are sometimes wrong. `tests/test_layouts.py` scores them on ordinary pag
 confirmed. Those pages are also the ones the rules were written with, so real mistakes are more common:
 of 16 new hard cases a reviewer wrote, 10 are still confirmed, for example a speaker card with the role
 above the name, or "is not a founder of". "Quote found" means open the page before relying on it.
-Prefer keeping that balance over adding rules.
+Prefer keeping that balance over adding rules. D27 later adds a second check for what the words mean.
 
 **Because:** the owner depends on those accounts, and LinkedIn forbids software that
 scrapes or automates it, Meta's terms cover collection while signed in, and X bans scraping. A
@@ -411,6 +411,8 @@ own web search, which uses none of the owner's accounts, for the first three peo
 person asked about. An account counts as matched only when the employer, their site, or both role and city
 match.
 
+**Changed by D29:** Google is no longer opened in the owner's Chrome.
+
 The owner's Chrome is opened only when they ask or agree, for people they name, three per chat: one Google
 results page, which covers every network, then a name search on Facebook, Threads or X for an account still
 missing. LinkedIn is never opened, also when asked. Claude reads and never clicks, types, connects or
@@ -441,3 +443,79 @@ skill says that before it starts.
 
 **Rejected:** tricks that make automated reading look human, opening profiles one by one, and running this
 from the headless search (no one watching, and web text could steer a signed-in browser).
+
+---
+
+## D27. A second Claude call decides whether the words prove the trait
+
+**2026-12-28.** The page rules of D24 show that a quote is there and follows the person's name. They
+cannot tell "is a founder" from "is not a founder". So each met trait they confirm goes, with the page's
+title and the lines around the quote, to a new Claude call that has no tools and has not seen the search.
+A partial match or a mismatch never counts as confirmed, so it is left alone. When the second call
+does not agree, the claim is shown as "On the page". It never raises a claim, and when it fails or leaves
+one out, that claim is lowered too.
+
+The 16 hard cases named in D24 were never saved, so 16 new ones were written before the prompt. A separate
+agent then wrote 48 more without seeing the prompt or this code (`tests/fixtures/second_check_cases.json`).
+`tests/score_claims.py` scores both with the real model. Facts shown as confirmed, on 2026-12-28 in three
+runs with Sonnet:
+
+| Cases | Page rules alone | With the second check |
+|---|---|---|
+| Hard false, `HARD` | 16 of 16 | 0 to 1 of 16 |
+| False, `FALSE` | 3 of 14 | 0 of 14 |
+| False, held out | 19 of 24 | 0 of 24 |
+| True, `TRUE` | 38 of 53 | 37 to 38 of 53 |
+| True, held out | 23 of 24 | 23 of 24 |
+
+**Because:** a wrong "confirmed" is the costliest mistake here, and word rules had stopped improving.
+
+**Cost:** 8 to 10 seconds for about 60 claims, on the owner's plan. Real pages are messier than these, so
+"Quote found" still means open the page before relying on it. The one still missed at times is a speaker
+card with the role above the name.
+
+**Rejected:** more word rules (each one also loses true facts); letting the chat judge (D25: it holds
+more tools, and would read untrusted page text with them); and Haiku for this call, which was just as strict
+on false facts but kept only 34 or 35 of the 53 true ones, fewer than the 35 this has to keep every time.
+
+---
+
+## D28. A work email is shown when its owner publishes it for contact, and never saved
+
+**2026-12-28.** Every email used to be removed. The owner looks for people to write to, so one kind is now
+shown: an address on the person's own site, on a page about them at the organization the address belongs to,
+or on a paper's corresponding-author line. It must be made of their name (on their own site, an inbox such
+as "hello" counts too), the page must offer it for contact, and a page that asks not to be contacted gives
+none. A free-mail address counts only when it is offered for work. `core/contact.py` holds these rules.
+
+It is shown with its page, next to a reminder to say where it was found and to ask before promoting anything.
+It is never written to disk by this tool: pages are not cached, `CONTACT_FIELDS` still strips API answers
+before they are, and the local page leaves it out of what the browser tab keeps. Claude Code's own transcript
+of a chat does hold it.
+
+**Because:** European law asks for the source of a contact at the first message, and Vietnam's rules want
+consent before promotional email. An address published for contact is also the only kind that is surely
+current and meant to be used.
+
+**Rejected:** guessing addresses from a name and a company, data brokers, addresses from GitHub (its terms
+bar using them for unsolicited email), and addresses written so that programs cannot read them. Phone numbers
+stay removed.
+
+An address that fits a second person on the page is not shown. Many staff pages refuse programs; those are not
+read another way. The page is given as a link instead (`work_page`), for the owner to open.
+
+---
+
+## D29. Google is a link to click, and a school search ends with LinkedIn's Alumni filter
+
+**2026-12-28.** This takes back part of D26. The skill no longer opens Google in the owner's Chrome: that
+account also holds their mail, its results pages may not be read by programs, and Claude's own web search does
+most of the same job. The Google link is given to click instead, and it comes first, since one page covers every
+network. Facebook, Threads and X stay as they were: only when asked, three people per chat.
+
+A request that names a school now ends with the address of the school's Alumni tab on LinkedIn and the filters
+to pick. The registries know researchers, and no public source found so far filters graduates by field of
+study and city. The owner opens it, and pastes back the names worth checking.
+
+**Rejected:** opening the Alumni tab for them (LinkedIn bans it, D26), and paid people databases beyond one
+test (D11).

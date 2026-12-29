@@ -9,6 +9,7 @@ import pytest
 from core.evidence import (
     Page,
     check_evidence,
+    excerpt,
     is_about,
     is_own_site,
     names_agree,
@@ -471,3 +472,31 @@ def test_one_endless_word_is_scrubbed_quickly() -> None:
     started = time.perf_counter()
     assert scrub("a" * 20_000) == "a" * 20_000
     assert time.perf_counter() - started < 1
+
+
+def test_an_excerpt_carries_the_name_and_the_lines_around_the_quote() -> None:
+    above, below = ("\n".join(f"{at} line {i}" for i in range(20)) for at in ("Above", "Below"))
+    near = "Lan Example\nDesigner\nCo-founder of Example Tools?\nCall 0912 345 678"
+    text = f"{above}\n{near}\n{below}"
+    lines = excerpt("Lan Example", QUOTE, _page(text, title="Speakers")).split("\n")
+    assert lines[0] == "Speakers"
+    assert {"Lan Example", "Designer", "Co-founder of Example Tools?"} <= set(lines)
+    assert {"Above line 19", "Below line 0"} <= set(lines)
+    assert not {"Above line 5", "Below line 15"} & set(lines)
+    assert not any("0912" in line for line in lines)
+
+
+def test_an_excerpt_shows_the_place_that_is_about_them() -> None:
+    text = f"Minh Sample\nco-founder of Example Tools\n{FILLER}\nLan Example, {QUOTE} since May."
+    assert "since May" in excerpt("Lan Example", QUOTE, _page(text))
+
+
+def test_an_excerpt_of_one_endless_line_stays_short() -> None:
+    text = f"Lan Example is {QUOTE}. " + FILLER * 5
+    assert len(excerpt("Lan Example", QUOTE, _page(text)).split()) < 250
+
+
+def test_a_quote_without_a_word_has_no_lines_and_does_not_fail() -> None:
+    page = Page("https://example.org", "Lan Example", "Lan Example founded Example Tools.", "")
+    for quote in ("", "\u2014", "\U0001f600"):
+        assert excerpt("Lan Example", quote, page) == ""

@@ -1,7 +1,8 @@
 """One search and one profile, as the local page shows them.
 
 Claude suggests people from the open web and the registries add researchers. Nothing Claude says is
-shown as confirmed until the cited page has been read here and carries both the name and the quote.
+shown as confirmed until the cited page has been read here and carries both the name and the quote,
+and a second call that sees only those lines agrees that they prove the trait.
 Nothing is stored: results live as long as the page that asked for them.
 """
 
@@ -16,7 +17,8 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import combinations
 from typing import Any
 
-from core.ask import ClaudeError, parse_description, web_content, web_people
+from core.ask import ClaudeError, parse_description, proven_claims, web_content, web_people
+from core.contact import work_email
 from core.content import ContentRequest, fetch_content
 from core.engine import run_sources
 from core.evidence import (
@@ -24,9 +26,11 @@ from core.evidence import (
     Page,
     address_is_theirs,
     check_evidence,
+    excerpt,
     handle_matches,
     is_about,
     names_agree,
+    names_person,
     same_person,
     scrub,
 )
@@ -54,6 +58,7 @@ log = logging.getLogger("people_finder.finder")
 MAX_PEOPLE = 15
 MAX_REGISTRY_RECORDS = 60
 PAGE_WORKERS = 8
+CLAIMS_PER_CHECK = 15
 # One web search finds different people each time, so two run at once and their lists are joined.
 ANGLES = (
     "events and communities: speaker pages, meetups, podcasts, interviews, groups, and news",
@@ -150,6 +155,16 @@ def _pages(urls: Iterable[str]) -> dict[str, Page | None]:
         return dict(zip(unique, pool.map(fetch_page, unique), strict=True))
 
 
+def _work_email(names: Iterable[str], pages: Iterable[Page | None]) -> dict[str, str] | None:
+    """The first work email these pages offer, with its page. It is shown and never saved (D28)."""
+    names = tuple(names)
+    for page in filter(None, pages):
+        for name in names:
+            if address := work_email(name, page):
+                return {"address": address, "page": page.url}
+    return None
+
+
 def _unknown(label: str) -> dict[str, Any]:
     return {"label": label, "status": "unknown", "evidence": "", "source_url": None, "check": None}
 
@@ -170,6 +185,7 @@ def _person(name: str, traits: list[dict[str, Any]], **over: Any) -> dict[str, A
         "note": "",
         "location": "",
         "website": "",
+        "work_email": None,
         "profiles": [],
         "listed": {},
         "linked": {},
@@ -283,6 +299,51 @@ def _join(lists: Iterable[list[dict[str, Any]]]) -> list[dict[str, Any]]:
     return out
 
 
+def _rated(
+    raw: dict[str, Any], labels: Sequence[str], pages: dict[str, Page | None]
+) -> dict[str, Any]:
+    """The candidate with only the claims that can be shown, each with what its page supports."""
+    traits = []
+    for t in raw["traits"]:
+        url, at = t["source_url"], t["trait"] - 1
+        if t["status"] == "unknown" or url not in pages or not 0 <= at < len(labels):
+            continue
+        page = pages[url]
+        check = check_evidence(t["name"], t["quote"], page, t["aliases"])
+        lines = excerpt(t["name"], t["quote"], page, t["aliases"]) if page else ""
+        traits.append(t | {"check": check, "excerpt": lines})
+    return raw | {"traits": traits}
+
+
+def _second_check(rated: list[dict[str, Any]], labels: Sequence[str]) -> list[str]:
+    """Lower the claims whose own lines do not prove the trait. It never raises one (D27).
+
+    Only a met trait can count as confirmed, so a partial match or a mismatch is left as it is.
+    """
+    every = [t for raw in rated for t in raw["traits"]]
+    found = [t for t in every if t["status"] == "met" and t["check"] == "checked"]
+    batches = [found[i : i + CLAIMS_PER_CHECK] for i in range(0, len(found), CLAIMS_PER_CHECK)]
+
+    def ask(batch: list[dict[str, Any]]) -> frozenset[int]:
+        shown = ("name", "quote", "excerpt")
+        return proven_claims(
+            [{"trait": labels[t["trait"] - 1]} | {k: t[k] for k in shown} for t in batch]
+        )
+
+    with ThreadPoolExecutor(max_workers=PAGE_WORKERS) as pool:
+        jobs = [pool.submit(ask, batch) for batch in batches]
+    notes = []
+    for batch, job in zip(batches, jobs, strict=True):
+        error = job.exception()
+        proven = frozenset() if error else job.result()
+        for i, t in enumerate(batch):
+            if i not in proven:
+                t["check"] = "page"
+        if error:
+            notes.append(f"The second check failed, so fewer facts are confirmed. {_reason(error)}")
+    return list(dict.fromkeys(notes))
+
+
 def _from_web(
     raw: dict[str, Any], labels: Sequence[str], pages: dict[str, Page | None]
 ) -> dict[str, Any] | None:
@@ -291,10 +352,7 @@ def _from_web(
     traits = [_unknown(label) for label in labels]
     doubts = [scrub(raw["note"])]
     for t in raw["traits"]:
-        url, at = t["source_url"], t["trait"] - 1
-        if t["status"] == "unknown" or url not in pages or not 0 <= at < len(labels):
-            continue
-        check = check_evidence(t["name"], t["quote"], pages[url], t["aliases"])
+        url, at, check = t["source_url"], t["trait"] - 1, t["check"]
         claim = {
             "label": labels[at],
             "status": t["status"],
@@ -335,6 +393,7 @@ def _from_web(
         linked=linked,
         location=scrub(raw["location"]),
         website=own_website(raw["website"]),
+        work_email=_work_email(sorted(spellings), (pages[u] for u in sorted(proven))),
         profiles=[u for u in raw["profiles"] if profile_link(u)],
     )
 
@@ -509,17 +568,22 @@ def search(
         found = _join(job.result() for job in jobs if not job.exception())
         progress(f"Checking the pages behind {len(found)} people")
         pages = _pages(t["source_url"] for raw in found for t in raw["traits"])
-        kept: list[dict[str, Any]] = []
         failed = 0
-        for raw in found:
-            try:
-                person = _from_web(raw, labels, pages)
-            except Exception as exc:  # one odd page must not lose everyone else
-                log.warning("person not checked: %s", type(exc).__name__)
-                failed += 1
-                continue
-            if person:
-                kept.append(person)
+
+        def each[T](step: Callable[..., T], people: list[dict[str, Any]]) -> list[T]:
+            nonlocal failed
+            done = []
+            for raw in people:
+                try:
+                    done.append(step(raw, labels, pages))
+                except Exception as exc:  # one odd page must not lose everyone else
+                    log.warning("person not checked: %s", type(exc).__name__)
+                    failed += 1
+            return done
+
+        rated = each(_rated, found)
+        result["notes"] += _second_check(rated, labels)
+        kept = [person for person in each(_from_web, rated) if person]
         if failed:
             who = "1 person" if failed == 1 else f"{failed} people"
             verb = "is" if failed == 1 else "are"
@@ -612,6 +676,8 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
     aliases = [str(a) for a in person.get("aliases") or []]
     org = str(person.get("organization") or "")
     notes: list[str] = []
+    about_them: list[Page | None] = []
+    at_work: list[str] = []
 
     def from_web() -> tuple[list[dict[str, Any]], str, list[str]]:
         headline = str(person.get("headline") or "")
@@ -619,11 +685,17 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
         notes.extend(busy)
         found = web_content(name, headline, website, aliases, leads=leads)
         pages = _pages(i["url"] for i in found["items"])
+        for url, page in _pages([str(found.get("work_page") or "")]).items():
+            about_them.append(page)
+            if not page or names_person(name, page, aliases) != "absent":
+                at_work.append(url)
         items = []
         for i in found["items"]:
             if i["url"] not in pages:
                 continue
             check = same_person(name, pages[i["url"]], site=website, org=org, aliases=aliases)
+            if check == "checked":
+                about_them.append(pages[i["url"]])
             if check != "absent":
                 shown = {"title": scrub(i["title"]), "date": scrub(i["date"]), "check": check}
                 items.append(i | shown)
@@ -646,6 +718,9 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
 
     progress("Collecting their accounts")
     website = website or own_website(found_site)
+    email = person.get("work_email") or _work_email(
+        [name, *(person.get("spellings") or [])], [*_pages([website]).values(), *about_them]
+    )
     listed = dict(person.get("listed") or {})
     linked = dict(person.get("linked") or {})
     links = _links(
@@ -668,4 +743,7 @@ def profile(person: dict[str, Any], progress: Progress = lambda _: None) -> dict
         if key := page_key(item["url"]):
             unique.setdefault(key, item)
     ordered = sorted(unique.values(), key=lambda i: str(i["date"]), reverse=True)
-    return {"name": name, "website": website, "links": links, "items": ordered, "notes": notes}
+    return {
+        "name": name, "website": website, "work_email": email, "work_page": "".join(at_work),
+        "links": links, "items": ordered, "notes": notes,
+    }  # fmt: skip

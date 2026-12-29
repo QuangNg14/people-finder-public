@@ -22,7 +22,7 @@ MAX_REMEMBERED = 300
 HOW_SURE = {
     "checked": "quote found",
     "record": "public record",
-    "page": "on the page, check who it is about",
+    "page": "on the page, check what it says about them",
     "open": "not confirmed, open the page",
 }
 HOW_FOUND = {
@@ -85,13 +85,19 @@ def _accounts(links: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
 def _trait(t: dict[str, Any]) -> dict[str, Any]:
     if t["status"] == "unknown":
         return {"trait": t["label"], "status": "not found"}
+    # Only a met trait went through the second check, so only that may say "quote found" (D27).
+    check = "page" if t["check"] == "checked" and t["status"] != "met" else t["check"]
     return {
         "trait": t["label"],
         "status": t["status"],
-        "how_sure": HOW_SURE.get(t["check"], HOW_SURE["open"]),
+        "how_sure": HOW_SURE.get(check, HOW_SURE["open"]),
         "quote": t["evidence"],
         "page": t["source_url"],
     }
+
+
+def _email(found: dict[str, Any]) -> dict[str, Any]:
+    return {key: found[key] for key in ("work_email", "work_page") if found.get(key)}
 
 
 def _card(p: dict[str, Any]) -> dict[str, Any]:
@@ -100,6 +106,7 @@ def _card(p: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": _remember(p),
         **shown,
+        **_email(p),
         "match": f"{p['confirmed']} of {p['of']} confirmed, {p['to_check']} to check",
         "traits": [_trait(t) for t in (*p["traits"], *records)],
         "accounts": _accounts(p["links"]),
@@ -157,6 +164,7 @@ def person_content(person: str, headline: str = "", website: str = "") -> dict[s
         "name": name,
         "declined": "",
         "website": found["website"],
+        **_email(found),
         "accounts": _accounts(found["links"]),
         "content": [
             {key: i[key] for key in ("kind", "title", "url", "date")}

@@ -250,6 +250,10 @@ def _read(html: str) -> _Reader:
     return reader
 
 
+def hrefs(html: str) -> list[str]:
+    return [href for href, _ in _read(html).links]
+
+
 # Hosts such as platform.twitter.com and api.github.com serve code, not accounts.
 _DATA_URL = re.compile(
     r"https?://(?:(?:www|m|mobile|[a-z]{2})\.)?"

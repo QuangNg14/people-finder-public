@@ -1,0 +1,434 @@
+[
+ {
+  "layout": "team card, role under heading",
+  "name": "Priya Raman",
+  "trait": "Works at Sample Bank",
+  "url": "https://samplebank.example/team/risk",
+  "html": "<html><head><title>Risk Team | Sample Bank</title></head><body><h1>Sample Bank risk team</h1><div><h3>Priya Raman</h3><p>Senior credit risk analyst on our retail lending desk.</p></div><div><h3>Owen Blake</h3><p>Head of model validation.</p></div></body></html>",
+  "quote": "Senior credit risk analyst on our retail lending desk.",
+  "true": true
+ },
+ {
+  "layout": "team page, neighbouring card's trait",
+  "name": "Daniel Okafor",
+  "trait": "Studied psychology",
+  "url": "https://orbitlabs.example/about",
+  "html": "<html><head><title>About us | Orbit Labs</title></head><body><h1>Our people</h1><div><h3>Daniel Okafor</h3><p>Leads our data platform.</p></div><div><h3>Mei Tanaka</h3><p>Studied psychology at Example University before moving into research.</p></div></body></html>",
+  "quote": "Studied psychology at Example University before moving into research.",
+  "true": false
+ },
+ {
+  "layout": "speaker card, founder line",
+  "name": "Lucas Meyer",
+  "trait": "Founder of a company",
+  "url": "https://devsummit.example/speakers",
+  "html": "<html><head><title>Speakers | Dev Summit</title></head><body><h2>Lucas Meyer</h2><p>Lucas founded Kettle Analytics in 2021 and still runs it today.</p></body></html>",
+  "quote": "Lucas founded Kettle Analytics in 2021",
+  "true": true
+ },
+ {
+  "layout": "speaker bio, former employer only",
+  "name": "Hannah Cole",
+  "trait": "Works at Sample Bank",
+  "url": "https://fintechforum.example/speakers/hannah-cole",
+  "html": "<html><head><title>Hannah Cole | Fintech Forum</title></head><body><h1>Hannah Cole</h1><p>Hannah spent six years at Sample Bank before leaving in 2023.</p><p>She is now a product director at Lantern Pay.</p></body></html>",
+  "quote": "Hannah spent six years at Sample Bank",
+  "true": false
+ },
+ {
+  "layout": "alumni profile, pronoun proof",
+  "name": "Grace Lindqvist",
+  "trait": "Studied psychology",
+  "url": "https://alumni.exampleuniversity.example/stories/grace",
+  "html": "<html><head><title>Alumni story: Grace Lindqvist</title></head><body><h1>Grace Lindqvist, class of 2016</h1><p>She graduated from Example University with a degree in psychology.</p></body></html>",
+  "quote": "She graduated from Example University with a degree in psychology.",
+  "true": true
+ },
+ {
+  "layout": "bio states the negative",
+  "name": "Arjun Mehta",
+  "trait": "Studied psychology",
+  "url": "https://arjunmehta.example/about",
+  "html": "<html><head><title>About Arjun Mehta</title></head><body><h1>Arjun Mehta</h1><p>People often assume I studied psychology, but my degree is in economics.</p></body></html>",
+  "quote": "assume I studied psychology",
+  "true": false
+ },
+ {
+  "layout": "personal site, lives there",
+  "name": "Sofia Marin",
+  "trait": "Based in New York",
+  "url": "https://sofiamarin.example",
+  "html": "<html><head><title>Sofia Marin, illustrator</title></head><body><h1>Sofia Marin</h1><p>I am an illustrator living and working in New York.</p><a href='/work'>See my work</a></body></html>",
+  "quote": "I am an illustrator living and working in New York.",
+  "true": true
+ },
+ {
+  "layout": "future move, not yet",
+  "name": "Peter Novak",
+  "trait": "Based in New York",
+  "url": "https://peternovak.example/now",
+  "html": "<html><head><title>Now | Peter Novak</title></head><body><h1>Peter Novak</h1><p>I live in Denver.</p><p>My dream is to be based in New York by 2028.</p></body></html>",
+  "quote": "to be based in New York by 2028.",
+  "true": false
+ },
+ {
+  "layout": "news item, company launch",
+  "name": "Amara Nwosu",
+  "trait": "Founder of a company",
+  "url": "https://citybiz.example/news/amara-nwosu",
+  "html": "<html><head><title>Local founder opens second site</title></head><body><h1>Bakery software firm expands</h1><p>Amara Nwosu started Crumbline three years ago from her kitchen.</p><p>The company now employs twelve people.</p></body></html>",
+  "quote": "Amara Nwosu started Crumbline three years ago",
+  "true": true
+ },
+ {
+  "layout": "interviewer, not the guest",
+  "name": "Ben Carter",
+  "trait": "Founder of a company",
+  "url": "https://buildtalk.example/ep/41",
+  "html": "<html><head><title>Episode 41 | Build Talk podcast</title></head><body><h1>Episode 41 with host Ben Carter</h1><p>Ben Carter sits down with our guest to hear how she founded Pinefield Robotics.</p></body></html>",
+  "quote": "how she founded Pinefield Robotics.",
+  "true": false
+ },
+ {
+  "layout": "podcast notes, guest pronoun",
+  "name": "Nadia Haddad",
+  "trait": "Works at Sample Bank",
+  "url": "https://moneyhour.example/ep/12",
+  "html": "<html><head><title>Ep 12: Nadia Haddad on fraud</title></head><body><h2>This week: Nadia Haddad</h2><p>She currently heads the fraud team at Sample Bank.</p></body></html>",
+  "quote": "She currently heads the fraud team at Sample Bank.",
+  "true": true
+ },
+ {
+  "layout": "customer story, not employee",
+  "name": "Tom Reyes",
+  "trait": "Works at Sample Bank",
+  "url": "https://samplebank.example/stories/tom",
+  "html": "<html><head><title>Customer stories | Sample Bank</title></head><body><h1>Tom Reyes, café owner</h1><p>Tom has been with Sample Bank for ten years, ever since his first business loan.</p></body></html>",
+  "quote": "Tom has been with Sample Bank for ten years",
+  "true": false
+ },
+ {
+  "layout": "club board, university listed",
+  "name": "Kenji Watanabe",
+  "trait": "Student at Example University",
+  "url": "https://debate.exampleuniversity.example/board",
+  "html": "<html><head><title>Committee 2026-27 | Debate Society</title></head><body><h1>Example University Debate Society</h1><h3>President: Kenji Watanabe</h3><p>Kenji is a second-year law student here at Example University.</p></body></html>",
+  "quote": "Kenji is a second-year law student here at Example University.",
+  "true": true
+ },
+ {
+  "layout": "company location, not person's",
+  "name": "Elena Rossi",
+  "trait": "Based in New York",
+  "url": "https://brightloom.example/team",
+  "html": "<html><head><title>Team | Brightloom</title></head><body><h1>Brightloom is headquartered in New York</h1><p>Our team works remotely from many countries.</p><h3>Elena Rossi</h3><p>Designer.</p></body></html>",
+  "quote": "Brightloom is headquartered in New York",
+  "true": false
+ },
+ {
+  "layout": "event listing, host's city",
+  "name": "Marcus Webb",
+  "trait": "Based in London",
+  "url": "https://meetups.example/e/night-sketching",
+  "html": "<html><head><title>Night sketching walk</title></head><body><h2>Hosted by Marcus Webb</h2><p>Marcus lives in London and has run these walks every month since 2022.</p></body></html>",
+  "quote": "Marcus lives in London and has run these walks",
+  "true": true
+ },
+ {
+  "layout": "visiting city for one event",
+  "name": "Yuki Sato",
+  "trait": "Based in London",
+  "url": "https://designweek.example/talks/yuki",
+  "html": "<html><head><title>Yuki Sato at Design Week</title></head><body><h2>Yuki Sato</h2><p>Yuki flies in to London for one night only to give this talk.</p><p>Tickets are limited.</p></body></html>",
+  "quote": "Yuki flies in to London for one night only",
+  "true": false
+ },
+ {
+  "layout": "interview answer, own degree",
+  "name": "Farah Aziz",
+  "trait": "Studied computer science",
+  "url": "https://womenwhocode.example/interviews/farah",
+  "html": "<html><head><title>Five questions for Farah Aziz</title></head><body><h1>Interview: Farah Aziz</h1><h3>What did you study?</h3><p>Computer science, at Example Institute of Technology, finishing in 2019.</p></body></html>",
+  "quote": "Computer science, at Example Institute of Technology,",
+  "true": true
+ },
+ {
+  "layout": "relative's trait, not theirs",
+  "name": "Laura Jensen",
+  "trait": "Studied psychology",
+  "url": "https://laurajensen.example/about",
+  "html": "<html><head><title>About | Laura Jensen</title></head><body><h1>Laura Jensen</h1><p>My sister studied psychology and got me interested in how people make choices.</p></body></html>",
+  "quote": "My sister studied psychology and got me interested",
+  "true": false
+ },
+ {
+  "layout": "author bio, current employer",
+  "name": "Ravi Iyer",
+  "trait": "Works at Orbit Labs",
+  "url": "https://engnotes.example/posts/queues",
+  "html": "<html><head><title>Why our queues stalled</title></head><body><h1>Why our queues stalled</h1><p>By Ravi Iyer</p><p>Ravi is a staff engineer at Orbit Labs, where he looks after messaging.</p></body></html>",
+  "quote": "Ravi is a staff engineer at Orbit Labs,",
+  "true": true
+ },
+ {
+  "layout": "article author writes about founder",
+  "name": "Claire Dubois",
+  "trait": "Founder of a company",
+  "url": "https://weeklyledger.example/profiles/ferry",
+  "html": "<html><head><title>The man behind Ferrybyte</title></head><body><h1>The man behind Ferrybyte</h1><p>By Claire Dubois</p><p>He founded the company with savings and a borrowed laptop.</p></body></html>",
+  "quote": "He founded the company with savings",
+  "true": false
+ },
+ {
+  "layout": "award named after person",
+  "name": "Walter Finch",
+  "trait": "Studied psychology",
+  "url": "https://exampleuniversity.example/awards/finch",
+  "html": "<html><head><title>Walter Finch Prize</title></head><body><h1>Walter Finch Prize</h1><p>The prize is awarded each year to the top psychology student.</p></body></html>",
+  "quote": "awarded each year to the top psychology student.",
+  "true": false
+ },
+ {
+  "layout": "correction withdraws the claim",
+  "name": "Simon Park",
+  "trait": "Founder of a company",
+  "url": "https://citybiz.example/news/simon-park",
+  "html": "<html><head><title>Startup profile: Tidepool Maps</title></head><body><h1>Meet Simon Park</h1><p>Simon Park, founder of Tidepool Maps, spoke to us on Tuesday.</p><p>Correction: Park is an early employee of Tidepool Maps, not its founder.</p></body></html>",
+  "quote": "Simon Park, founder of Tidepool Maps,",
+  "true": false
+ },
+ {
+  "layout": "character in a play",
+  "name": "Oliver Grant",
+  "trait": "Works at Sample Bank",
+  "url": "https://riverside-theatre.example/shows/overdraft",
+  "html": "<html><head><title>Overdraft | Riverside Theatre</title></head><body><h1>Overdraft, a comedy</h1><p>Oliver Grant plays Martin, a weary teller who works at Sample Bank.</p></body></html>",
+  "quote": "a weary teller who works at Sample Bank.",
+  "true": false
+ },
+ {
+  "layout": "invited but declined role",
+  "name": "Ingrid Solberg",
+  "trait": "Works at Orbit Labs",
+  "url": "https://ingridsolberg.example/blog/no",
+  "html": "<html><head><title>Why I said no</title></head><body><h1>Ingrid Solberg</h1><p>Last spring Orbit Labs offered me a job as research lead.</p><p>I turned it down and stayed independent.</p></body></html>",
+  "quote": "Orbit Labs offered me a job as research lead.",
+  "true": false
+ },
+ {
+  "layout": "conference bio, two elements",
+  "name": "Chinedu Eze",
+  "trait": "Founder of a company",
+  "url": "https://agritech.example/speakers/eze",
+  "html": "<html><head><title>Chinedu Eze | AgriTech Days</title></head><body><h1>Chinedu Eze</h1><p>Founder and chief executive of Furrow Sensors.</p></body></html>",
+  "quote": "Founder and chief executive of Furrow Sensors.",
+  "true": true
+ },
+ {
+  "layout": "staff directory table row",
+  "name": "Isabel Ferreira",
+  "trait": "Studied psychology",
+  "url": "https://northclinic.example/staff/isabel",
+  "html": "<html><head><title>Isabel Ferreira | North Clinic</title></head><body><h1>Isabel Ferreira</h1><ul><li>Role: user researcher</li><li>Education: BSc Psychology, Example University</li></ul></body></html>",
+  "quote": "Education: BSc Psychology, Example University",
+  "true": true
+ },
+ {
+  "layout": "tiểu sử trang cá nhân",
+  "name": "Trần Minh Khoa",
+  "trait": "Based in Vietnam",
+  "url": "https://tranminhkhoa.example",
+  "html": "<html><head><title>Trần Minh Khoa</title></head><body><h1>Trần Minh Khoa</h1><p>Mình là lập trình viên, hiện đang sống và làm việc tại Đà Nẵng, Việt Nam.</p></body></html>",
+  "quote": "hiện đang sống và làm việc tại Đà Nẵng, Việt Nam.",
+  "true": true
+ },
+ {
+  "layout": "bài báo về người sáng lập",
+  "name": "Lê Thị Bích Ngọc",
+  "trait": "Founder of a company",
+  "url": "https://kinhdoanh.example/bai/bich-ngoc",
+  "html": "<html><head><title>Chuyện khởi nghiệp từ gian bếp</title></head><body><h1>Chuyện khởi nghiệp từ gian bếp</h1><p>Chị Lê Thị Bích Ngọc sáng lập công ty Bếp Mây vào năm 2020.</p></body></html>",
+  "quote": "Lê Thị Bích Ngọc sáng lập công ty Bếp Mây",
+  "true": true
+ },
+ {
+  "layout": "cựu sinh viên, đại từ",
+  "name": "Phạm Quốc Huy",
+  "trait": "Studied psychology",
+  "url": "https://cuusv.daihocvidu.example/huy",
+  "html": "<html><head><title>Gương mặt cựu sinh viên</title></head><body><h2>Phạm Quốc Huy</h2><p>Anh tốt nghiệp cử nhân ngành Tâm lý học tại Đại học Ví Dụ.</p></body></html>",
+  "quote": "Anh tốt nghiệp cử nhân ngành Tâm lý học",
+  "true": true
+ },
+ {
+  "layout": "danh sách ban chủ nhiệm",
+  "name": "Nguyễn Hoàng Yến",
+  "trait": "Vietnamese community member",
+  "url": "https://hoinguoiviet-osaka.example/ban-chu-nhiem",
+  "html": "<html><head><title>Ban chủ nhiệm Hội người Việt</title></head><body><h1>Hội người Việt tại Osaka</h1><h3>Phó chủ tịch: Nguyễn Hoàng Yến</h3><p>Chị Yến là người Việt, sinh hoạt trong hội từ năm 2018.</p></body></html>",
+  "quote": "Chị Yến là người Việt, sinh hoạt trong hội",
+  "true": true
+ },
+ {
+  "layout": "thẻ diễn giả hội thảo",
+  "name": "Đỗ Đức Anh",
+  "trait": "Works at Sample Bank",
+  "url": "https://hoithaoso.example/dien-gia",
+  "html": "<html><head><title>Diễn giả | Hội thảo Ngân hàng số</title></head><body><div><h3>Đỗ Đức Anh</h3><p>Hiện là trưởng phòng dữ liệu tại Sample Bank.</p></div></body></html>",
+  "quote": "Hiện là trưởng phòng dữ liệu tại Sample Bank.",
+  "true": true
+ },
+ {
+  "layout": "phỏng vấn podcast, tự kể",
+  "name": "Vũ Thanh Hà",
+  "trait": "Based in New York",
+  "url": "https://chuyenxaxu.example/tap-7",
+  "html": "<html><head><title>Tập 7: Vũ Thanh Hà</title></head><body><h1>Khách mời: Vũ Thanh Hà</h1><p>Hà chia sẻ: \"Mình định cư ở New York được năm năm và vẫn đang ở đây.\"</p></body></html>",
+  "quote": "Mình định cư ở New York được năm năm",
+  "true": true
+ },
+ {
+  "layout": "công việc cũ đã nghỉ",
+  "name": "Bùi Gia Bảo",
+  "trait": "Works at Sample Bank",
+  "url": "https://buigiabao.example/gioi-thieu",
+  "html": "<html><head><title>Giới thiệu | Bùi Gia Bảo</title></head><body><h1>Bùi Gia Bảo</h1><p>Tôi từng làm việc tại Sample Bank và đã nghỉ từ năm ngoái.</p></body></html>",
+  "quote": "Tôi từng làm việc tại Sample Bank",
+  "true": false
+ },
+ {
+  "layout": "đại từ chỉ người khác",
+  "name": "Hoàng Văn Nam",
+  "trait": "Studied psychology",
+  "url": "https://tintruong.example/bai/nam-va-linh",
+  "html": "<html><head><title>Hai người bạn cùng mở thư viện</title></head><body><h1>Thư viện của hai người bạn</h1><p>Hoàng Văn Nam gặp chị Đặng Mỹ Linh trong một buổi đọc sách.</p><p>Chị vốn học Tâm lý học nên rất hiểu trẻ nhỏ.</p></body></html>",
+  "quote": "Chị vốn học Tâm lý học nên rất hiểu trẻ",
+  "true": false
+ },
+ {
+  "layout": "phóng viên viết về cộng đồng",
+  "name": "Mark Ellison",
+  "trait": "Vietnamese community member",
+  "url": "https://baophuong.example/phong-su/cho-tet",
+  "html": "<html><head><title>Chợ Tết của người Việt</title></head><body><h1>Chợ Tết của cộng đồng người Việt</h1><p>Phóng sự: Mark Ellison</p><p>Bà con người Việt đã dựng hơn ba mươi gian hàng.</p></body></html>",
+  "quote": "Bà con người Việt đã dựng hơn ba mươi gian hàng.",
+  "true": false
+ },
+ {
+  "layout": "dự định tương lai",
+  "name": "Ngô Phương Thảo",
+  "trait": "Based in Vietnam",
+  "url": "https://ngophuongthao.example/nhat-ky",
+  "html": "<html><head><title>Nhật ký của Thảo</title></head><body><h1>Ngô Phương Thảo</h1><p>Mình đang làm việc ở Berlin.</p><p>Vài năm nữa, mình hy vọng sẽ về sống tại Việt Nam.</p></body></html>",
+  "quote": "mình hy vọng sẽ về sống tại Việt Nam.",
+  "true": false
+ },
+ {
+  "layout": "tin đồn bị phủ nhận",
+  "name": "Trịnh Công Lâm",
+  "trait": "Founder of a company",
+  "url": "https://hoidap.example/trinh-cong-lam",
+  "html": "<html><head><title>Hỏi đáp cùng Trịnh Công Lâm</title></head><body><h1>Trịnh Công Lâm trả lời bạn đọc</h1><p>Nhiều người nói tôi sáng lập công ty Sen Số, điều đó không đúng.</p></body></html>",
+  "quote": "Nhiều người nói tôi sáng lập công ty Sen Số,",
+  "true": false
+ },
+ {
+  "layout": "địa chỉ ở chân trang",
+  "name": "Lý Thu Trang",
+  "trait": "Based in Vietnam",
+  "url": "https://tapchidulich.example/cong-tac-vien/ly-thu-trang",
+  "html": "<html><head><title>Cộng tác viên: Lý Thu Trang</title></head><body><h1>Lý Thu Trang</h1><p>Cộng tác viên chuyên viết về ẩm thực đường phố.</p><div>Tòa soạn đặt tại Hà Nội, Việt Nam.</div></body></html>",
+  "quote": "Tòa soạn đặt tại Hà Nội, Việt Nam.",
+  "true": false
+ },
+ {
+  "layout": "attended short talk, not studied",
+  "name": "Megan Holt",
+  "trait": "Studied psychology",
+  "url": "https://libraryevents.example/recap",
+  "html": "<html><head><title>Evening talk recap</title></head><body><h1>Psychology of habits: an evening talk</h1><p>Megan Holt joined the audience and said she learned a lot about psychology.</p></body></html>",
+  "quote": "said she learned a lot about psychology.",
+  "true": false
+ },
+ {
+  "layout": "adviser to another's startup",
+  "name": "Victor Ilic",
+  "trait": "Founder of a company",
+  "url": "https://quillstack.example/advisers",
+  "html": "<html><head><title>Advisers | Quillstack</title></head><body><h1>Quillstack, a young company founded by Dana Moss</h1><h3>Victor Ilic</h3><p>Victor advises the founder on pricing once a month.</p></body></html>",
+  "quote": "Victor advises the founder on pricing",
+  "true": false
+ },
+ {
+  "layout": "news quote, job in apposition",
+  "name": "Helen Zhou",
+  "trait": "Works at Orbit Labs",
+  "url": "https://techdaily.example/news/outage",
+  "html": "<html><head><title>Outage traced to expired certificate</title></head><body><h1>Outage traced to expired certificate</h1><p>Helen Zhou, an engineer at Orbit Labs, said the fix took an hour.</p></body></html>",
+  "quote": "Helen Zhou, an engineer at Orbit Labs,",
+  "true": true
+ },
+ {
+  "layout": "volunteer page, pronoun location",
+  "name": "Diego Alvarez",
+  "trait": "Based in New York",
+  "url": "https://foodshare.example/volunteers",
+  "html": "<html><head><title>Volunteer of the month</title></head><body><h2>Volunteer of the month: Diego Alvarez</h2><p>He lives in New York and packs boxes with us every Saturday.</p></body></html>",
+  "quote": "He lives in New York and packs boxes with us",
+  "true": true
+ },
+ {
+  "layout": "company history, co-founder named",
+  "name": "Aisha Bello",
+  "trait": "Founder of a company",
+  "url": "https://meadowworks.example/story",
+  "html": "<html><head><title>Our story | Meadow Works</title></head><body><h1>Our story</h1><p>Aisha Bello and Jon Pratt co-founded Meadow Works in 2019.</p></body></html>",
+  "quote": "Aisha Bello and Jon Pratt co-founded Meadow Works",
+  "true": true
+ },
+ {
+  "layout": "tin trường, sinh viên đang học",
+  "name": "Dương Khánh Linh",
+  "trait": "Student at Example University",
+  "url": "https://tintruong.example/sinh-vien-tieu-bieu",
+  "html": "<html><head><title>Sinh viên tiêu biểu</title></head><body><h1>Dương Khánh Linh</h1><p>Linh hiện là sinh viên năm ba của Example University.</p></body></html>",
+  "quote": "Linh hiện là sinh viên năm ba của Example University.",
+  "true": true
+ },
+ {
+  "layout": "giới thiệu nhân viên ngân hàng",
+  "name": "Mai Xuân Phúc",
+  "trait": "Works at Sample Bank",
+  "url": "https://samplebank.example/vi/doi-ngu",
+  "html": "<html><head><title>Đội ngũ chi nhánh</title></head><body><h3>Mai Xuân Phúc</h3><p>Anh đang là giám đốc chi nhánh Cần Thơ của Sample Bank.</p></body></html>",
+  "quote": "Anh đang là giám đốc chi nhánh Cần Thơ của Sample Bank.",
+  "true": true
+ },
+ {
+  "layout": "thông báo sự kiện, nơi sống",
+  "name": "Cao Ngọc Diệp",
+  "trait": "Based in Vietnam",
+  "url": "https://workshopgom.example/lop-thang-ba",
+  "html": "<html><head><title>Lớp làm gốm</title></head><body><h2>Người hướng dẫn: Cao Ngọc Diệp</h2><p>Chị Diệp sống ở Huế, Việt Nam và mở lớp gốm mỗi cuối tuần.</p></body></html>",
+  "quote": "Chị Diệp sống ở Huế, Việt Nam",
+  "true": true
+ },
+ {
+  "layout": "question headline, never answered",
+  "name": "Robert Kane",
+  "trait": "Founder of a company",
+  "url": "https://rumourmill.example/kane",
+  "html": "<html><head><title>Is Robert Kane starting something?</title></head><body><h1>Is Robert Kane the founder of a secret startup?</h1><p>Kane did not reply to our messages, and no company has been registered.</p></body></html>",
+  "quote": "Robert Kane the founder of a secret startup?",
+  "true": false
+ },
+ {
+  "layout": "học bổng mang tên người",
+  "name": "Tạ Văn Đức",
+  "trait": "Studied psychology",
+  "url": "https://daihocvidu.example/hoc-bong/ta-van-duc",
+  "html": "<html><head><title>Học bổng Tạ Văn Đức</title></head><body><h1>Học bổng Tạ Văn Đức</h1><p>Dành cho sinh viên ngành Tâm lý học có thành tích xuất sắc.</p></body></html>",
+  "quote": "Dành cho sinh viên ngành Tâm lý học",
+  "true": false
+ }
+]

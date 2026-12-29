@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from html import unescape
 from xml.etree import ElementTree
 
 from core.cache import TTL_PROFILE
@@ -81,13 +82,15 @@ class YouTube(BaseSource):
                     self.name,
                     kind,
                     url,
-                    sn.get("title") or "",
-                    sn.get("description") or "",
+                    unescape(sn.get("title") or ""),  # only the search call escapes its text
+                    unescape(sn.get("description") or ""),
                     {
                         "channel_id": sn.get("channelId"),
-                        "channel_title": sn.get("channelTitle"),
-                        "published_at": sn.get("publishedAt"),
-                        "name": sn.get("channelTitle") if kind == "profile" else None,
+                        "channel_title": unescape(sn.get("channelTitle") or ""),
+                        "published": sn.get("publishedAt") if kind == "video" else None,
+                        "name": unescape(sn.get("channelTitle") or "")
+                        if kind == "profile"
+                        else None,
                     },
                     q.text,
                 )
