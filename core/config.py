@@ -4,18 +4,24 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from threading import Lock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 _loaded = False
+_loading = Lock()
 
 
 def load_dotenv(path: Path | None = None) -> None:
     """Load KEY=VALUE pairs from the repo's .env without overriding the real environment."""
     global _loaded
-    if _loaded:
-        return
-    _loaded = True
-    env_file = path or REPO_ROOT / ".env"
+    # Sources ask for their keys at the same time, so none may go on before the file is read.
+    with _loading:
+        if not _loaded:
+            _read_env_file(path or REPO_ROOT / ".env")
+            _loaded = True
+
+
+def _read_env_file(env_file: Path) -> None:
     if not env_file.is_file():
         return
     for raw in env_file.read_text(encoding="utf-8").splitlines():
